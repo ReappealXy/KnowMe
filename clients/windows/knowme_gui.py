@@ -35,7 +35,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw
 import pystray
 
-from desktop.knowme_tray import (
+from knowme_tray import (
     APP_DIR,
     CFG_PATH,
     CHECKPOINT_MAX_S,
@@ -251,10 +251,10 @@ class KnowMeDesktopApp:
             except Exception:
                 pass
         default_cfg = {
-            "write_url": "https://rexy-ser.tail290f9e.ts.net",
+            "write_url": "https://your-knowme-host.ts.net",
             "fallback_write_url": "",
             "device_token": "",
-            "private_url": "http://172.16.2.13:8091",
+            "private_url": "http://127.0.0.1:8091",
             "private_token": "",
             "journal_dir": "",
         }
@@ -461,7 +461,7 @@ class KnowMeDesktopApp:
             self.tray_icon.icon = create_knowme_icon_image(64, paused=self.is_paused())
 
     def open_web_dashboard(self) -> None:
-        priv = (self.cfg.get("private_url") or "http://172.16.2.13:8091").rstrip("/")
+        priv = (self.cfg.get("private_url") or "http://127.0.0.1:8091").rstrip("/")
         tok = (self.cfg.get("private_token") or "").strip()
         url = f"{priv}/?token={tok}" if tok else f"{priv}/"
         webbrowser.open(url)

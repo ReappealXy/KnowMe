@@ -441,10 +441,10 @@ def run_collector_loop(log: logging.Logger) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description="KnowMe Windows Single Background Collector")
     ap.add_argument("--init-config", action="store_true", help="Write local %LOCALAPPDATA%\\KnowMe\\desktop_config.json")
-    ap.add_argument("--write-url", default="https://rexy-ser.tail290f9e.ts.net")
+    ap.add_argument("--write-url", default="https://your-knowme-host.ts.net")
     ap.add_argument("--fallback-write-url", default="")
-    ap.add_argument("--token", default="", help="Device token for win-mainpc")
-    ap.add_argument("--private-url", default="http://172.16.2.13:8091")
+    ap.add_argument("--token", default="", help="Device write token")
+    ap.add_argument("--private-url", default="http://127.0.0.1:8091")
     ap.add_argument("--private-token", default="")
     ap.add_argument("--journal-dir", default="")
     ap.add_argument("--install-startup", action="store_true", help="Install silent Windows Startup VBS shortcut")

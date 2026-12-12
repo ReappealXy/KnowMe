@@ -9,13 +9,23 @@
 keystore.properties
 local.properties
 
-# Databases & Backups
+# Databases & Runtime Data (anchored to repo root so Kotlin package 'data/' is NOT ignored!)
 *.db
 *.db-wal
 *.db-shm
 *.db-journal
-data/
-backups/
+/data/
+/backups/
+
+# Compiled Releases & Draft Archives
+/releases/
+/docs/archive/
+*.apk
+*.aab
+*.idsig
+*.exe
+*.spec
+*.ico
 
 # Python
 __pycache__/
@@ -25,22 +35,17 @@ venv/
 .pytest_cache/
 
 # Android / Gradle / Kotlin
-android/.gradle/
-android/build/
-android/app/build/
-android/captures/
-*.apk
-*.aab
-*.idsig
+clients/android/.gradle/
+clients/android/build/
+clients/android/app/build/
+clients/android/captures/
+.gradle/
+build/
 
-# Node / Web / Rust / PyInstaller
+# Node / Web / Rust
 node_modules/
 target/
 dist/
-build/
-*.exe
-*.spec
-*.ico
 
 # Logs & Personal Outputs
 logs/

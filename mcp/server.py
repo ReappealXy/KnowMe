@@ -3,7 +3,7 @@
 """KnowMe Read-Only Local MCP Server (JSON-RPC 2.0 over stdio, zero third-party deps).
 
 Environment variables:
-  KNOWME_CORE_URL       Default: http://172.16.2.13:8091
+  KNOWME_CORE_URL       Default: http://127.0.0.1:8091
   KNOWME_PRIVATE_TOKEN  Required private read token (or read from %LOCALAPPDATA%\\KnowMe\\desktop_config.json)
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ def _load_conn_config() -> tuple[str, str]:
                 tok = tok or c.get("private_token", "")
             except Exception:
                 pass
-    return (url or "http://172.16.2.13:8091").rstrip("/"), tok
+    return (url or "http://127.0.0.1:8091").rstrip("/"), tok
 
 
 def _api_get(path: str) -> Any:

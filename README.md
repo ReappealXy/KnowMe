@@ -1,13 +1,119 @@
 # KnowMe（知我）
 
-> 本地优先（Local-First）、每端单后台、7×24 小时自治的个人全维度数字记忆与生命日志系统。
+> **本地优先的 7×24 全维度个人数字记忆与 Lifelog 系统**  
+> 单后台无感记录 **空间轨迹与停留店名**、**Android 与 Windows 屏幕应用时长**、**小米穿戴运动/睡眠分期/11 项生理指标**，并自动生成 **手写保护的每日 Markdown 复盘档案**。
 
-自动、无感地记录并融合关于个人日常生活的完整上下文：
-- **空间足迹**：全天外出移动轨迹路线、出行方式推断、停留地点与停留时长、常去地点自动命名。
-- **数字生活**：Windows 电脑与 Android 手机的软件/App 使用时长、拿起手机与窗口切换时间轴。
-- **运动与身体**：专项运动锻炼记录（配速/心率区间/消耗/路线）、夜间睡眠分期（深睡/浅睡/REM）、全天心率/血氧/压力/步数时间序列。
-- **沉淀与洞察**：24 小时多轨可视化看板、每日自动复盘日志与轨迹图生成、本地只读 AI MCP 记忆检索服务。
+---
 
-## 文档导航
+## 核心特性
 
-- **[系统架构与开发文档 (DEVELOPMENT.md)](./DEVELOPMENT.md)**：硬件环境基线、总体架构、四大子系统设计、SQLite 数据库表结构、HTTP API 契约与分阶段路线图。
+1. **一端仅挂一个轻量后台**
+   - **Android 端 (`clients/android/`)**：单原生常驻服务（免开 VPN 直连 HTTPS 只写网关），融合高德定位 SDK 室内 Wi-Fi 认店、硬件显著运动传感器静止休眠省电（日耗电 `< 5%`），以及基于 `(packageName, className)` 页面栈的精准应用使用时长统计（自动屏蔽副屏/背屏与系统浮层干扰）。
+   - **Windows 端 (`clients/windows/`)**：独立原生桌面程序 `KnowMe.exe`（可视化今日软件时长排行榜 + 右下角系统托盘常驻 + 锁屏与 5 分钟键鼠闲置自动截断 + 隐私窗口标题脱敏）。
+2. **公私网物理读写隔离**
+   - **`:8090` 公网只写网关**（可经 Tailscale Funnel 暴露 HTTPS）：物理上仅注册 `POST /api/v1/ingest/batch` 与 `GET /ingest/ping`，设备独立 Token 绑定 `source_id` + `batch_id` SHA-256 幂等回执，杜绝公网读取任何个人隐私。
+   - **`:8091` 私网核心与看板**：仅限局域网 / VPN 私网访问，提供全维可视化看板、高德 JS API 2.0 服务端安全代理、常去地点围栏管理、小米运动健康真浏览器扫码绑定与大模型动态配置。
+3. **五级空间认店与轨迹纠偏**
+   - 基站回跳与双向折返尖峰清洗 → 停留时间精度加权质心聚类 → 驾车行程高德道路贴路纠偏（`/v4/grasproad/driving`）→ 五级认店（单次人工修正 > 私人常去围栏 > 现场 Wi-Fi 认店投票 > 本地网格逆地理缓存 > 大模型多模态常识裁判）。
+4. **小米穿戴全维同步与手写保护日报**
+   - 内置真浏览器官方扫码一键提取长效 `passToken` 免密续期，自动同步专项运动、睡眠分期（含午睡小憩合并）及步数、热量、中高强度、有效站立、心率/静息心率、压力、血氧、体重、耳机听音时长、7 日元气值等 11 项指标。
+   - 自动生成 `<!-- KNOWME:AUTO:START --> ... <!-- KNOWME:AUTO:END -->` 隔离的客观日报区块，100% 保护手写段落不被覆盖；配套零依赖 `mcp/` 服务供 AI Agent 随时检索个人记忆。
+
+---
+
+## 工程目录架构（Repository Structure）
+
+```text
+KnowMe/
+├── README.md                     # 项目总览、目录导航与构建运行指南
+├── .env.example                  # 服务端环境变量配置模板（严禁提交真实 .env）
+├── .gitignore                    # Git 忽略规则（自动排除密钥、数据库与二进制产物）
+├── pyproject.toml                # Python 包路径与 Pytest 测试配置
+│
+├── server/                       # 服务端核心（7×24 常驻 Linux 小主机 / 服务器）
+│   ├── app/
+│   │   ├── main_write.py         # :8090 公网只写采集网关 (FastAPI)
+│   │   ├── main_private.py       # :8091 私网查询、看板、扫码绑定与高德安全代理
+│   │   ├── db.py                 # SQLite WAL 存储、幂等写入、跨午夜切分与区间去重并集
+│   │   ├── spatial.py            # 轨迹清洗、停留聚类、道路纠偏与五级语义认店引擎
+│   │   ├── amap_client.py        # 高德 Web 服务客户端（逆地理、周边 POI、抓路纠偏）
+│   │   ├── llm_client.py         # OpenAI / DeepSeek 兼容多模态常识认店客户端
+│   │   ├── mihealth_bridge.py    # 小米运动健康真浏览器扫码鉴权与 11 项体征增量同步
+│   │   ├── journal.py            # 手写保护的每日 Markdown 档案渲染与安全合并器
+│   │   ├── legacy_import.py      # 旧版 lifelog.db 增量无损迁移器
+│   │   └── worker.py             # 后台异步重算、定时手环同步与 SQLite 在线备份线程
+│   ├── systemd/                  # systemd --user 双服务单元文件
+│   └── requirements.txt
+│
+├── web/                          # :8091 私网可视化全景看板前端
+│   ├── index.html                # 今日全景（24h 多轨时间轴）/ 足迹地图 / 连接与 AI 设置
+│   ├── style.css
+│   └── app.js
+│
+├── clients/                      # 各终端采集客户端源码
+│   ├── android/                  # Android 单后台采集端源码 (Kotlin, minSdk 26, targetSdk 35)
+│   │   ├── app/src/main/         # AmapLocationTracker + UsageEventsTracker + CollectorService
+│   │   └── build_apk.ps1         # 一键编译签名输出至 releases/android/
+│   └── windows/                  # Windows 桌面端与系统托盘软件源码
+│       ├── knowme_gui.py         # 带可视化时长排行榜与系统托盘的桌面主程序
+│       ├── knowme_tray.py        # Win32 前台窗口/锁屏/闲置采集核心与离线 SQLite 队列
+│       └── build_exe.ps1         # PyInstaller 一键打包输出至 releases/windows/KnowMe.exe
+│
+├── mcp/
+│   └── server.py                 # 本地只读 MCP 服务（stdio JSON-RPC 2.0，零第三方依赖）
+│
+├── tests/
+│   └── test_server_core.py       # 服务端核心单元与集成测试套件
+│
+├── docs/
+│   └── ARCHITECTURE.md           # 详细系统技术规范、数据库表结构与接口契约文档
+│
+└── releases/                     # [本地构建产物，已被 .gitignore 忽略]
+    ├── android/                  # 当前最新编译的 Android 安装包 (.apk)
+    └── windows/                  # 当前最新编译的 Windows 独立桌面端 (KnowMe.exe)
+```
+
+---
+
+## 快速开发与构建指南
+
+### 1. 服务端与自动化测试 (`server/`, `tests/`)
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r server/requirements.txt
+cp .env.example .env   # 填入设备 Token、高德 Key 与可选 LLM Key
+
+# 运行全套单元测试
+pytest -v
+
+# 本地启动双服务
+uvicorn server.app.main_write:create_write_app --factory --host 127.0.0.1 --port 8090
+uvicorn server.app.main_private:create_private_app --factory --host 0.0.0.0 --port 8091
+```
+
+### 2. 编译 Windows 桌面客户端 (`clients/windows/`)
+```powershell
+.\clients\windows\build_exe.ps1
+# 产物输出至：releases\windows\KnowMe.exe
+```
+> 运行时配置与离线队列自动保存在 `%LOCALAPPDATA%\KnowMe\`，与代码仓库完全隔离。
+
+### 3. 编译 Android 客户端 (`clients/android/`)
+在 `clients/android/local.properties`（已被 `.gitignore` 忽略）配置 `sdk.dir`、`AMAP_ANDROID_KEY` 及可选预填网关后执行：
+```powershell
+.\clients\android\build_apk.ps1
+# 产物输出至：releases\android\KnowMe-latest.apk
+```
+
+---
+
+## 隐私与密钥隔离说明
+
+本仓库设计严格遵循**「代码与个人机密物理分离」**原则，以下文件均已通过 `.gitignore` 强制排除，绝不进入版本控制：
+- 服务端运行密钥与数据库：`.env`、`data/*.db`、`backups/`
+- Android 本地配置与签名证书：`clients/android/local.properties`、`*.jks`、`keystore.properties`
+- Windows 端本地凭证与队列：`%LOCALAPPDATA%\KnowMe\desktop_config.json`、`pc_queue.db`
+- 编译二进制安装包：`releases/`、`*.apk`、`*.exe`
+
+更详细的系统架构设计请参阅 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
