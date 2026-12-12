@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body {
+      margin: 0;
+      width: 268px;
+      padding: 14px;
+      background: #0b101c;
+      color: #f1f5fb;
+      font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      font-size: 12.5px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 13.5px;
+    }
+    .brand img {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: #fff;
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(16, 185, 129, 0.16);
+      color: #10b981;
+    }
+    .badge.off {
+      background: rgba(245, 158, 11, 0.16);
+      color: #f59e0b;
+    }
+    .box {
+      background: #101726;
+      border: 1px solid rgba(148, 179, 214, 0.14);
+      border-radius: 9px;
+      padding: 10px;
+    }
+    .domain {
+      font-weight: 700;
+      color: #10b981;
+      margin-bottom: 4px;
+      word-break: break-all;
+    }
+    .title {
+      color: #9fb2cc;
+      font-size: 12px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .note {
+      margin-top: 9px;
+      color: #7084a0;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="" />
+      <span>KnowMe Web</span>
+    </div>
+    <span id="statusBadge" class="badge">检测中</span>
+  </div>
+  <div class="box">
+    <div id="curDomain" class="domain">--</div>
+    <div id="curTitle" class="title">正在同步当前标签页…</div>
+  </div>
+  <div class="note" id="noteTxt">无痕窗口自动跳过不记录；看视频出声时自动防闲置截断。</div>
+  <script src="popup.js"></script>
+</body>
+</html>

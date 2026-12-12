@@ -78,6 +78,7 @@ Name: "urlprotocol"; Description: "注册 knowme:// 系统级唤醒协议（支�
 
 [Files]
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\browser_extension\*"; DestDir: "{app}\browser_extension"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "LICENSE_CN.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]

@@ -69,6 +69,81 @@ from win_icons import get_app_icon_png, register_exe_path
 APP_VERSION = "2.1.0"
 MAIN_WIN_TITLE = "KnowMe"
 HUD_WIN_TITLE = "KnowMe Quick HUD"
+LOCAL_BRIDGE_PORT = 18910
+
+BROWSER_EXES = {
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "arc.exe",
+    "vivaldi.exe",
+    "opera.exe",
+    "360chrome.exe",
+    "qqbrowser.exe",
+    "quark.exe",
+}
+
+TITLE_SITE_FALLBACKS: Tuple[Tuple[Tuple[str, ...], str], ...] = (
+    (("github",), "github.com"),
+    (("哔哩哔哩", "bilibili"), "bilibili.com"),
+    (("youtube",), "youtube.com"),
+    (("chatgpt",), "chatgpt.com"),
+    (("claude",), "claude.ai"),
+    (("知乎",), "zhihu.com"),
+    (("掘金",), "juejin.cn"),
+    (("v2ex",), "v2ex.com"),
+    (("stack overflow", "stackoverflow"), "stackoverflow.com"),
+    (("csdn",), "csdn.net"),
+    (("小红书",), "xiaohongshu.com"),
+    (("微博",), "weibo.com"),
+    (("抖音",), "douyin.com"),
+    (("淘宝",), "taobao.com"),
+    (("京东",), "jd.com"),
+    (("飞书", "feishu"), "feishu.cn"),
+    (("notion",), "notion.so"),
+    (("figma",), "figma.com"),
+    (("vercel",), "vercel.com"),
+    (("google 搜索", " - google "), "google.com"),
+    (("百度一下", "百度搜索"), "baidu.com"),
+    (("必应", " - bing"), "bing.com"),
+)
+
+
+def infer_domain_from_title(win_title: str) -> str:
+    if not win_title:
+        return ""
+    low = win_title.lower()
+    if any(k in low for k in ("new tab", "新标签页", "新建标签页", "空白页")):
+        return ""
+    for keywords, dom in TITLE_SITE_FALLBACKS:
+        if any(kw in low for kw in keywords):
+            return dom
+    # Strip browser suffix like ' - Google Chrome' or ' - Personal - Microsoft​ Edge'
+    cleaned = win_title
+    for sep in (" - Google Chrome", " - Microsoft", " — Mozilla Firefox", " - Brave", " - Opera"):
+        idx = cleaned.find(sep)
+        if idx > 0:
+            cleaned = cleaned[:idx].strip()
+    parts = [p.strip() for p in cleaned.replace("—", "-").replace("|", "-").split("-") if p.strip()]
+    if len(parts) >= 2:
+        tail = parts[-1]
+        if "." in tail and " " not in tail and 3 <= len(tail) <= 40:
+            return tail.lower()
+    return ""
+
+
+def is_domain_blacklisted(domain: str, bl_domains: Set[str]) -> bool:
+    if not domain or not bl_domains:
+        return False
+    d = domain.lower().strip().lstrip(".")
+    for b in bl_domains:
+        b_clean = b.lower().strip().lstrip(".")
+        if not b_clean:
+            continue
+        if d == b_clean or d.endswith("." + b_clean):
+            return True
+    return False
 WAKE_EVENT_NAME = "Local\\KnowMeDesktopWakeEvent"
 MUTEX_NAME = "Local\\KnowMeWindowsCollectorSingleton"
 RUN_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -150,6 +225,12 @@ class LocalStatsDB:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(local_pc_sessions)").fetchall()}
             if "win_title" not in cols:
                 conn.execute("ALTER TABLE local_pc_sessions ADD COLUMN win_title TEXT DEFAULT ''")
+            if "url_domain" not in cols:
+                conn.execute("ALTER TABLE local_pc_sessions ADD COLUMN url_domain TEXT DEFAULT ''")
+            if "page_url" not in cols:
+                conn.execute("ALTER TABLE local_pc_sessions ADD COLUMN page_url TEXT DEFAULT ''")
+            if "fav_icon" not in cols:
+                conn.execute("ALTER TABLE local_pc_sessions ADD COLUMN fav_icon TEXT DEFAULT ''")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_lps_date ON local_pc_sessions(local_date)")
             conn.commit()
         finally:
@@ -163,6 +244,9 @@ class LocalStatsDB:
         win_title: str,
         start_ms: int,
         end_ms: int,
+        url_domain: str = "",
+        page_url: str = "",
+        fav_icon: str = "",
     ) -> None:
         if end_ms <= start_ms:
             return
@@ -171,9 +255,22 @@ class LocalStatsDB:
         try:
             conn.execute(
                 """INSERT OR REPLACE INTO local_pc_sessions(
-                    session_id, local_date, exe, app_name, start_ms, end_ms, duration_ms, win_title
-                ) VALUES (?,?,?,?,?,?,?,?)""",
-                (session_id, local_date, exe, app_name, start_ms, end_ms, end_ms - start_ms, win_title or ""),
+                    session_id, local_date, exe, app_name, start_ms, end_ms, duration_ms, win_title,
+                    url_domain, page_url, fav_icon
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    session_id,
+                    local_date,
+                    exe,
+                    app_name,
+                    start_ms,
+                    end_ms,
+                    end_ms - start_ms,
+                    win_title or "",
+                    url_domain or "",
+                    page_url or "",
+                    fav_icon or "",
+                ),
             )
             conn.commit()
         finally:
@@ -207,14 +304,15 @@ class LocalStatsDB:
     def get_day_deep_dive(
         self,
         local_date: str,
-        live_app: Optional[Tuple[str, str, str, str]] = None,
+        live_app: Optional[Tuple[Any, ...]] = None,
         live_start_ms: int = 0,
         now_ms: int = 0,
     ) -> Dict[str, Any]:
         conn = sqlite3.connect(str(self.db_path))
         try:
             rows = conn.execute(
-                """SELECT exe, app_name, win_title, start_ms, end_ms, duration_ms
+                """SELECT exe, app_name, win_title, start_ms, end_ms, duration_ms,
+                          COALESCE(url_domain, ''), COALESCE(page_url, ''), COALESCE(fav_icon, '')
                    FROM local_pc_sessions
                    WHERE local_date=?
                    ORDER BY start_ms ASC""",
@@ -223,23 +321,53 @@ class LocalStatsDB:
         finally:
             conn.close()
 
-        all_rows: List[Tuple[str, str, str, int, int, int]] = [
-            (r[0], r[1], r[2] or "", int(r[3]), int(r[4]), int(r[5])) for r in rows
+        all_rows: List[Tuple[str, str, str, int, int, int, str, str, str]] = [
+            (
+                r[0],
+                r[1],
+                r[2] or "",
+                int(r[3]),
+                int(r[4]),
+                int(r[5]),
+                r[6] or "",
+                r[7] or "",
+                r[8] or "",
+            )
+            for r in rows
         ]
         today_str = datetime.now().strftime("%Y-%m-%d")
         if local_date == today_str and live_app and live_start_ms > 0 and now_ms > live_start_ms:
+            ldom = str(live_app[4]) if len(live_app) > 4 else ""
+            lurl = str(live_app[5]) if len(live_app) > 5 else ""
+            lfav = str(live_app[6]) if len(live_app) > 6 else ""
             all_rows.append(
-                (live_app[0], live_app[1], live_app[2] or "", live_start_ms, now_ms, now_ms - live_start_ms)
+                (
+                    live_app[0],
+                    live_app[1],
+                    live_app[2] or "",
+                    live_start_ms,
+                    now_ms,
+                    now_ms - live_start_ms,
+                    ldom,
+                    lurl,
+                    lfav,
+                )
             )
 
         hourly_ms = [0] * 24
+        web_hourly_ms = [0] * 24
         by_exe: Dict[str, Dict[str, Any]] = {}
+        by_domain: Dict[str, Dict[str, Any]] = {}
         timeline: List[Dict[str, Any]] = []
 
-        for exe, app_name, win_title, s_ms, e_ms, dur_ms in all_rows:
+        for exe, app_name, win_title, s_ms, e_ms, dur_ms, url_domain, page_url, fav_icon in all_rows:
             if dur_ms <= 0:
                 continue
             low = exe.lower()
+            eff_domain = url_domain.strip().lower()
+            if not eff_domain and low in BROWSER_EXES:
+                eff_domain = infer_domain_from_title(win_title)
+
             ent = by_exe.get(low)
             if ent is None:
                 ent = {
@@ -254,7 +382,31 @@ class LocalStatsDB:
             ent["duration_ms"] += dur_ms
             ent["sessions_count"] += 1
             t_label = win_title.strip() if win_title and win_title.strip() else f"{app_name} 主窗口"
+            if eff_domain and eff_domain not in t_label.lower():
+                t_label = f"[{eff_domain}] {t_label}"
             ent["titles_map"][t_label] = ent["titles_map"].get(t_label, 0) + dur_ms
+
+            dom_ent = None
+            if eff_domain:
+                dom_ent = by_domain.get(eff_domain)
+                if dom_ent is None:
+                    dom_ent = {
+                        "domain": eff_domain,
+                        "fav_icon": fav_icon or "",
+                        "duration_ms": 0,
+                        "visits_count": 0,
+                        "browsers": set(),
+                        "pages_map": {},
+                        "hourly_ms": [0] * 24,
+                    }
+                    by_domain[eff_domain] = dom_ent
+                if fav_icon and not dom_ent["fav_icon"]:
+                    dom_ent["fav_icon"] = fav_icon
+                dom_ent["duration_ms"] += dur_ms
+                dom_ent["visits_count"] += 1
+                dom_ent["browsers"].add(app_name)
+                page_key = (win_title.strip() or page_url or eff_domain, page_url or "")
+                dom_ent["pages_map"][page_key] = dom_ent["pages_map"].get(page_key, 0) + dur_ms
 
             # Bucket into local hours accurately
             cur = s_ms
@@ -268,6 +420,9 @@ class LocalStatsDB:
                 if 0 <= hr < 24:
                     hourly_ms[hr] += chunk_dur
                     ent["hourly_ms"][hr] += chunk_dur
+                    if dom_ent is not None:
+                        web_hourly_ms[hr] += chunk_dur
+                        dom_ent["hourly_ms"][hr] += chunk_dur
                 cur = chunk_end if chunk_end > cur else e_ms
 
             if dur_ms >= 3000:
@@ -277,6 +432,8 @@ class LocalStatsDB:
                         "exe": exe,
                         "app_name": app_name,
                         "win_title": win_title,
+                        "url_domain": eff_domain,
+                        "page_url": page_url,
                         "start_ms": s_ms,
                         "end_ms": e_ms,
                         "duration_ms": dur_ms,
@@ -285,7 +442,7 @@ class LocalStatsDB:
 
         apps_out: List[Dict[str, Any]] = []
         for ent in sorted(by_exe.values(), key=lambda x: x["duration_ms"], reverse=True):
-            titles_sorted = sorted(ent["titles_map"].items(), key=lambda kv: kv[1], reverse=True)[:10]
+            titles_sorted = sorted(ent["titles_map"].items(), key=lambda kv: kv[1], reverse=True)[:12]
             apps_out.append(
                 {
                     "exe": ent["exe"],
@@ -298,13 +455,34 @@ class LocalStatsDB:
                 }
             )
 
+        websites_out: List[Dict[str, Any]] = []
+        for dent in sorted(by_domain.values(), key=lambda x: x["duration_ms"], reverse=True):
+            pages_sorted = sorted(dent["pages_map"].items(), key=lambda kv: kv[1], reverse=True)[:15]
+            websites_out.append(
+                {
+                    "domain": dent["domain"],
+                    "fav_icon": dent["fav_icon"],
+                    "duration_ms": dent["duration_ms"],
+                    "visits_count": dent["visits_count"],
+                    "browsers": sorted(dent["browsers"]),
+                    "pages": [
+                        {"title": k[0], "url": k[1], "duration_ms": v} for k, v in pages_sorted
+                    ],
+                    "hourly_mins": [round(ms / 60000.0, 1) for ms in dent["hourly_ms"]],
+                }
+            )
+
         total_ms = sum(a["duration_ms"] for a in apps_out)
+        web_total_ms = sum(w["duration_ms"] for w in websites_out)
         return {
             "date": local_date,
             "total_ms": total_ms,
+            "web_total_ms": web_total_ms,
             "switches": len(all_rows),
             "hourly_mins": [round(ms / 60000.0, 1) for ms in hourly_ms],
+            "web_hourly_mins": [round(ms / 60000.0, 1) for ms in web_hourly_ms],
             "apps": apps_out,
+            "websites": websites_out,
             "timeline": timeline,
         }
 
@@ -432,6 +610,7 @@ WM_USER = 0x0400
 WM_TRAYICON = WM_USER + 20
 WM_COMMAND = 0x0111
 WM_DESTROY = 0x0002
+WM_MOUSEMOVE = 0x0200
 WM_LBUTTONUP = 0x0202
 WM_LBUTTONDBLCLK = 0x0203
 WM_RBUTTONUP = 0x0205
@@ -511,6 +690,7 @@ class MONITORINFO(ctypes.Structure):
 
 _GUI_U32 = ctypes.WinDLL("user32", use_last_error=True) if os.name == "nt" else None
 _GUI_K32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
+_GUI_G32 = ctypes.WinDLL("gdi32", use_last_error=True) if os.name == "nt" else None
 
 
 def _configure_gui_win32_types() -> None:
@@ -567,8 +747,26 @@ def _configure_gui_win32_types() -> None:
     u32.IsZoomed.restype = wt.BOOL
     u32.SystemParametersInfoW.argtypes = [wt.UINT, wt.UINT, ctypes.c_void_p, wt.UINT]
     u32.SystemParametersInfoW.restype = wt.BOOL
+    u32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+    u32.RegisterClassW.restype = wt.ATOM
+    u32.UnregisterClassW.argtypes = [wt.LPCWSTR, wt.HINSTANCE]
+    u32.UnregisterClassW.restype = wt.BOOL
+    u32.DestroyWindow.argtypes = [wt.HWND]
+    u32.DestroyWindow.restype = wt.BOOL
+    u32.SetLayeredWindowAttributes.argtypes = [wt.HWND, wt.COLORREF, wt.BYTE, wt.DWORD]
+    u32.SetLayeredWindowAttributes.restype = wt.BOOL
+    u32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    u32.DefWindowProcW.restype = ctypes.c_ssize_t
 
     k32 = _GUI_K32
+    k32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+    k32.GetModuleHandleW.restype = wt.HMODULE
+
+    g32 = _GUI_G32
+    g32.CreateSolidBrush.argtypes = [wt.COLORREF]
+    g32.CreateSolidBrush.restype = wt.HBRUSH
+    g32.DeleteObject.argtypes = [wt.HGDIOBJ]
+    g32.DeleteObject.restype = wt.BOOL
     k32.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
     k32.CreateMutexW.restype = wt.HANDLE
     k32.CreateEventW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.BOOL, wt.LPCWSTR]
@@ -613,13 +811,13 @@ def apply_win11_frameless_chrome(title: str, is_tool_window: bool = False) -> Op
 
 
 class Win32TrayController:
-    """Native Win32 System Tray supporting distinct Single-Click (Mini HUD), Double-Click (Main), and Right-Click."""
+    """Native Win32 System Tray: Hover -> Mini Popover HUD, Single-Click -> No-op, Double-Click -> Main Cockpit."""
 
     def __init__(
         self,
         ico_normal_path: Path,
         ico_paused_path: Path,
-        on_single_click: Callable[[int, int], None],
+        on_hover: Callable[[int, int], None],
         on_double_click: Callable[[], None],
         on_sync: Callable[[], None],
         on_toggle_pause: Callable[[], None],
@@ -629,7 +827,7 @@ class Win32TrayController:
     ):
         self.ico_normal_path = ico_normal_path
         self.ico_paused_path = ico_paused_path
-        self.on_single_click = on_single_click
+        self.on_hover = on_hover
         self.on_double_click = on_double_click
         self.on_sync = on_sync
         self.on_toggle_pause = on_toggle_pause
@@ -640,7 +838,6 @@ class Win32TrayController:
         self.hwnd: Optional[int] = None
         self._hicon_normal: int = 0
         self._hicon_paused: int = 0
-        self._single_timer: Optional[threading.Timer] = None
         self._wndproc_ref: Optional[Any] = None
 
     def _load_hicon(self, path: Path) -> int:
@@ -657,7 +854,7 @@ class Win32TrayController:
             return
         threading.Thread(target=self._run_loop, daemon=True).start()
 
-    def refresh_state(self, tip: str = "KnowMe · 数字生命舱") -> None:
+    def refresh_state(self, _tip: str = "") -> None:
         if not self.hwnd or os.name != "nt":
             return
         nid = NOTIFYICONDATAW()
@@ -666,7 +863,7 @@ class Win32TrayController:
         nid.uID = 1
         nid.uFlags = NIF_ICON | NIF_TIP
         nid.hIcon = self._hicon_paused if self.is_paused_fn() else self._hicon_normal
-        nid.szTip = tip[:120]
+        nid.szTip = ""  # Empty szTip so hover displays our rich Mini HUD instead of a plain white text box
         ctypes.windll.shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
 
     def stop(self) -> None:
@@ -713,7 +910,7 @@ class Win32TrayController:
         if cmd == 1001:
             self.on_double_click()
         elif cmd == 1002:
-            self.on_single_click(pt.x, pt.y)
+            self.on_hover(pt.x, pt.y)
         elif cmd == 1003:
             self.on_sync()
         elif cmd == 1004:
@@ -739,20 +936,15 @@ class Win32TrayController:
         def _wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
             if msg == WM_TRAYICON:
                 ev = lparam & 0xFFFF
-                if ev == WM_LBUTTONUP:
+                if ev == WM_MOUSEMOVE:
                     pt = wt.POINT()
-                    u32.GetCursorPos(ctypes.byref(pt))
-                    cx, cy = int(pt.x), int(pt.y)
-                    if self._single_timer:
-                        self._single_timer.cancel()
-                    self._single_timer = threading.Timer(0.20, lambda: self.on_single_click(cx, cy))
-                    self._single_timer.daemon = True
-                    self._single_timer.start()
+                    if u32.GetCursorPos(ctypes.byref(pt)):
+                        self.on_hover(int(pt.x), int(pt.y))
+                    return 0
+                elif ev == WM_LBUTTONUP:
+                    # Single-click intentionally performs NO operation per user preference
                     return 0
                 elif ev == WM_LBUTTONDBLCLK:
-                    if self._single_timer:
-                        self._single_timer.cancel()
-                        self._single_timer = None
                     self.on_double_click()
                     return 0
                 elif ev == WM_RBUTTONUP:
@@ -786,7 +978,7 @@ class Win32TrayController:
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
         nid.uCallbackMessage = WM_TRAYICON
         nid.hIcon = self._hicon_normal
-        nid.szTip = "KnowMe · 单击查看状态卡 / 双击打开主舱"
+        nid.szTip = ""
         sh32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
 
         msg = wt.MSG()
@@ -851,13 +1043,25 @@ class KnowMeDesktopApp:
         self.running = True
         self.start_minimized = start_minimized
         self.paused_until_s = 0.0
-        self.cur_app: Optional[Tuple[str, str, str, str]] = None
+        self.cur_app: Optional[Tuple[str, str, str, str, str, str, str]] = None
         self.cur_start_ms: int = 0
         self.idle_s: float = 0.0
         self.is_locked: bool = False
         self.last_sync_ok_str: str = "等待同步"
         self.state_code: str = "active"
         self.state_label: str = "正在监听前台焦点"
+
+        # Live Browser Extension State (pushed from Chrome/Edge MV3 service worker)
+        self._browser_lock = threading.Lock()
+        self._browser_ext: Dict[str, Any] = {
+            "browser": "",
+            "domain": "",
+            "url": "",
+            "title": "",
+            "fav_icon": "",
+            "audible": False,
+            "ts_ms": 0,
+        }
 
         # Zero-lag in-memory snapshot updated on background worker thread
         self._ram_today_date: str = ""
@@ -877,10 +1081,16 @@ class KnowMeDesktopApp:
         self.main_hwnd: Optional[int] = None
         self.hud_hwnd: Optional[int] = None
         self._is_maximized = False
+        self._snap_state = ""
+        self._normal_rect: Optional[Tuple[int, int, int, int]] = None
         self._drag_busy = False
         self._centered_once = False
         self._hud_visible = False
         self._hud_opened_at = 0.0
+        self._hud_rect_phys: Tuple[int, int, int, int] = (0, 0, 0, 0)
+        self._tray_hover_xy: Tuple[int, int] = (0, 0)
+        self._last_tray_hover_s: float = 0.0
+        self._hover_dwell_pending = False
 
         self._ico_normal = self.data_dir / "tray_normal.ico"
         self._ico_paused = self.data_dir / "tray_paused.ico"
@@ -890,7 +1100,7 @@ class KnowMeDesktopApp:
         self.tray = Win32TrayController(
             ico_normal_path=self._ico_normal,
             ico_paused_path=self._ico_paused,
-            on_single_click=self.toggle_hud_at,
+            on_hover=self.on_tray_mouse_hover,
             on_double_click=self.show_main_window,
             on_sync=self.manual_sync_now,
             on_toggle_pause=lambda: self.set_pause_minutes(0 if self.is_paused() else 30),
@@ -1192,7 +1402,7 @@ class KnowMeDesktopApp:
                 self.cur_start_ms = 0
             else:
                 # Close part before cutoff and drop after cutoff
-                exe_n, fr_n, title_n, _fp = self.cur_app
+                exe_n, fr_n, title_n, _fp, dom_n, url_n, fav_n = self.cur_app
                 if cutoff_ms - self.cur_start_ms >= 1500:
                     ev_id = f"pc-{self.cur_start_ms}"
                     self.queue.enqueue(
@@ -1204,11 +1414,14 @@ class KnowMeDesktopApp:
                             "app_name": fr_n,
                             "win_title": title_n,
                             "window_title": title_n,
+                            "url_domain": dom_n,
                             "start_ms": self.cur_start_ms,
                             "end_ms": cutoff_ms,
                         },
                     )
-                    self.stats_db.record_session(ev_id, exe_n, fr_n, title_n, self.cur_start_ms, cutoff_ms)
+                    self.stats_db.record_session(
+                        ev_id, exe_n, fr_n, title_n, self.cur_start_ms, cutoff_ms, dom_n, url_n, fav_n
+                    )
                 self.cur_app = None
                 self.cur_start_ms = 0
         q_del = self.queue.erase_since_ms(cutoff_ms)
@@ -1289,9 +1502,75 @@ class KnowMeDesktopApp:
         new_x = int(wa.left) + (wa_w - new_w) // 2
         new_y = int(wa.top) + (wa_h - new_h) // 2
         u32.SetWindowPos(hwnd, wt.HWND(0), new_x, new_y, new_w, new_h, 0x0004 | 0x0010)
+        self._normal_rect = (new_x, new_y, new_w, new_h)
+
+    def _get_monitor_work_area(self, px: int, py: int) -> Tuple[int, int, int, int]:
+        u32 = _GUI_U32
+        pt = wt.POINT(px, py)
+        hmon = u32.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if hmon and u32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            return (int(mi.rcWork.left), int(mi.rcWork.top), int(mi.rcWork.right), int(mi.rcWork.bottom))
+        wa = wt.RECT()
+        if u32.SystemParametersInfoW(0x0030, 0, ctypes.byref(wa), 0):
+            return (int(wa.left), int(wa.top), int(wa.right), int(wa.bottom))
+        return (0, 0, 1920, 1040)
+
+    def _set_dwm_corners(self, hwnd_int: int, rounded: bool) -> None:
+        if os.name != "nt" or not hwnd_int:
+            return
+        try:
+            dwm = ctypes.windll.dwmapi
+            # DWMWCP_ROUND = 2, DWMWCP_DONOTROUND = 1 (flush when maximized/snapped)
+            pref = ctypes.c_int(2 if rounded else 1)
+            dwm.DwmSetWindowAttribute(wt.HWND(hwnd_int), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        except Exception:
+            pass
+
+    def _detect_aero_snap_zone(
+        self, px: int, py: int, wa: Tuple[int, int, int, int]
+    ) -> Tuple[str, Optional[Tuple[int, int, int, int]]]:
+        wx1, wy1, wx2, wy2 = wa
+        ww = max(400, wx2 - wx1)
+        wh = max(300, wy2 - wy1)
+        half_w = ww // 2
+        half_h = wh // 2
+        CORNER = 32
+        EDGE_X = 14
+        TOP_Y = 12
+
+        if px <= wx1 + CORNER and py <= wy1 + CORNER:
+            return ("tl", (wx1, wy1, half_w, half_h))
+        if px >= wx2 - CORNER and py <= wy1 + CORNER:
+            return ("tr", (wx1 + half_w, wy1, ww - half_w, half_h))
+        if px <= wx1 + CORNER and py >= wy2 - CORNER:
+            return ("bl", (wx1, wy1 + half_h, half_w, wh - half_h))
+        if px >= wx2 - CORNER and py >= wy2 - CORNER:
+            return ("br", (wx1 + half_w, wy1 + half_h, ww - half_w, wh - half_h))
+        if py <= wy1 + TOP_Y:
+            return ("max", (wx1, wy1, ww, wh))
+        if px <= wx1 + EDGE_X:
+            return ("left", (wx1, wy1, half_w, wh))
+        if px >= wx2 - EDGE_X:
+            return ("right", (wx1 + half_w, wy1, ww - half_w, wh))
+        return ("", None)
+
+    def _apply_snap_geometry(self, zone: str, rect_xywh: Tuple[int, int, int, int]) -> None:
+        if os.name != "nt" or not self.main_hwnd:
+            return
+        u32 = _GUI_U32
+        hwnd = wt.HWND(self.main_hwnd)
+        if u32.IsZoomed(hwnd):
+            u32.ShowWindow(hwnd, 9)  # Ensure clean WS_POPUP client size before SetWindowPos
+        zx, zy, zw, zh = rect_xywh
+        self._snap_state = zone
+        self._is_maximized = zone == "max"
+        self._set_dwm_corners(self.main_hwnd, rounded=False)
+        u32.SetWindowPos(hwnd, wt.HWND(0), zx, zy, zw, zh, 0x0004 | 0x0020)  # SWP_NOZORDER | SWP_FRAMECHANGED
 
     def start_hardware_drag(self) -> None:
-        """240Hz native Win32 hardware cursor drag loop — immune to WebView2 pointer capture, PyInstaller, & DPI."""
+        """240Hz native Win32 drag loop with Windows 11 Aero Snap translucent glass preview & top-edge maximize."""
         if os.name != "nt" or self._drag_busy:
             return
         self._ensure_hwnds()
@@ -1300,8 +1579,47 @@ class KnowMeDesktopApp:
 
         def _drag_worker() -> None:
             self._drag_busy = True
+            u32 = _GUI_U32
+            k32 = _GUI_K32
+            g32 = _GUI_G32
+            prev_hwnd = wt.HWND(0)
+            prev_brush = wt.HBRUSH(0)
+            cls_name = f"KnowMeSnapPreview_{threading.get_ident()}_{int(time.time() * 1000) & 0xFFFF}"
+            hinst = k32.GetModuleHandleW(None)
+            wndproc_ref = WNDPROC(lambda h, m, w, l: u32.DefWindowProcW(h, m, w, l))
+
+            def _ensure_preview_hwnd() -> wt.HWND:
+                nonlocal prev_hwnd, prev_brush
+                if prev_hwnd:
+                    return prev_hwnd
+                # Deep emerald-slate tint (BGR: R=16, G=78, B=58 -> 0x003A4E10)
+                prev_brush = g32.CreateSolidBrush(0x003A4E10)
+                wc = WNDCLASSW()
+                wc.lpfnWndProc = wndproc_ref
+                wc.hInstance = hinst
+                wc.hbrBackground = prev_brush
+                wc.lpszClassName = cls_name
+                u32.RegisterClassW(ctypes.byref(wc))
+                # WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+                ex_style = 0x00080000 | 0x00000020 | 0x00000008 | 0x00000080 | 0x08000000
+                WS_POPUP = 0x80000000
+                prev_hwnd = u32.CreateWindowExW(
+                    ex_style, cls_name, "", WS_POPUP, 0, 0, 10, 10, wt.HWND(0), wt.HMENU(0), hinst, None
+                )
+                if prev_hwnd:
+                    u32.SetLayeredWindowAttributes(prev_hwnd, 0, 78, 0x00000002)  # LWA_ALPHA (~30% glass)
+                    try:
+                        dwm = ctypes.windll.dwmapi
+                        rnd = ctypes.c_int(2)
+                        dwm.DwmSetWindowAttribute(prev_hwnd, 33, ctypes.byref(rnd), 4)
+                        # DWMWA_BORDER_COLOR = 34 (#10B981 -> BGR 0x0081B910)
+                        bcol = ctypes.c_uint(0x0081B910)
+                        dwm.DwmSetWindowAttribute(prev_hwnd, 34, ctypes.byref(bcol), 4)
+                    except Exception:
+                        pass
+                return prev_hwnd
+
             try:
-                u32 = _GUI_U32
                 hwnd = wt.HWND(self.main_hwnd)
                 pt0 = wt.POINT()
                 rc0 = wt.RECT()
@@ -1309,37 +1627,101 @@ class KnowMeDesktopApp:
                     return
                 cx0, cy0 = int(pt0.x), int(pt0.y)
                 wx0, wy0 = int(rc0.left), int(rc0.top)
-                zoomed = bool(u32.IsZoomed(hwnd)) or self._is_maximized
-                SWP_FLAGS = 0x0001 | 0x0004 | 0x0010  # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                cur_w, cur_h = int(rc0.right - rc0.left), int(rc0.bottom - rc0.top)
+                snapped = bool(self._snap_state) or bool(u32.IsZoomed(hwnd)) or self._is_maximized
+                if not snapped:
+                    self._normal_rect = (wx0, wy0, cur_w, cur_h)
+
+                SWP_MOVE = 0x0001 | 0x0004 | 0x0010  # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
                 last_x, last_y = wx0, wy0
+                active_zone = ""
+                active_snap_rect: Optional[Tuple[int, int, int, int]] = None
+                anim_box: Optional[List[float]] = None
+                preview_shown = False
 
                 while self.running and (u32.GetAsyncKeyState(0x01) & 0x8000):
                     pt = wt.POINT()
                     if u32.GetCursorPos(ctypes.byref(pt)):
                         px, py = int(pt.x), int(pt.y)
-                        if zoomed:
+                        if snapped:
                             if abs(px - cx0) > 7 or abs(py - cy0) > 7:
-                                max_w = max(1, int(rc0.right - rc0.left))
-                                ratio = max(0.1, min(0.9, (px - int(rc0.left)) / max_w))
-                                u32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                                self._is_maximized = False
-                                zoomed = False
-                                rc_rest = wt.RECT()
-                                u32.GetWindowRect(hwnd, ctypes.byref(rc_rest))
-                                rw = int(rc_rest.right - rc_rest.left)
+                                wa = self._get_monitor_work_area(px, py)
+                                if u32.IsZoomed(hwnd):
+                                    u32.ShowWindow(hwnd, 9)
+                                if self._normal_rect:
+                                    rw, rh = self._normal_rect[2], self._normal_rect[3]
+                                else:
+                                    rw = int((wa[2] - wa[0]) * 0.76)
+                                    rh = int((wa[3] - wa[1]) * 0.80)
+                                ratio = max(0.12, min(0.88, (px - int(rc0.left)) / max(1, cur_w)))
                                 wx0 = px - int(rw * ratio)
-                                wy0 = max(0, py - 24)
+                                wy0 = max(wa[1], py - 22)
                                 cx0, cy0 = px, py
-                                u32.SetWindowPos(hwnd, wt.HWND(0), wx0, wy0, 0, 0, SWP_FLAGS)
+                                cur_w, cur_h = rw, rh
+                                self._snap_state = ""
+                                self._is_maximized = False
+                                snapped = False
+                                self._set_dwm_corners(self.main_hwnd, rounded=True)
+                                u32.SetWindowPos(hwnd, wt.HWND(0), wx0, wy0, rw, rh, 0x0004 | 0x0010)
                                 last_x, last_y = wx0, wy0
                         else:
                             nx = wx0 + (px - cx0)
                             ny = wy0 + (py - cy0)
                             if nx != last_x or ny != last_y:
-                                u32.SetWindowPos(hwnd, wt.HWND(0), nx, ny, 0, 0, SWP_FLAGS)
+                                u32.SetWindowPos(hwnd, wt.HWND(0), nx, ny, 0, 0, SWP_MOVE)
                                 last_x, last_y = nx, ny
+
+                            wa = self._get_monitor_work_area(px, py)
+                            zone, zrect = self._detect_aero_snap_zone(px, py, wa)
+                            if zone and zrect:
+                                ph = _ensure_preview_hwnd()
+                                pad = 8
+                                tx, ty, tw, th = zrect[0] + pad, zrect[1] + pad, zrect[2] - pad * 2, zrect[3] - pad * 2
+                                if zone != active_zone or anim_box is None:
+                                    # Seed preview animation from current dragged window rectangle
+                                    anim_box = [float(last_x), float(last_y), float(cur_w), float(cur_h)]
+                                active_zone = zone
+                                active_snap_rect = zrect
+                                # Smooth 240Hz exponential expansion into snap target
+                                k_lerp = 0.22
+                                anim_box[0] += (tx - anim_box[0]) * k_lerp
+                                anim_box[1] += (ty - anim_box[1]) * k_lerp
+                                anim_box[2] += (tw - anim_box[2]) * k_lerp
+                                anim_box[3] += (th - anim_box[3]) * k_lerp
+                                if ph:
+                                    # Place preview directly behind KnowMe or topmost glass frame
+                                    HWND_TOPMOST = wt.HWND(-1)
+                                    flags = 0x0010 | (0x0040 if not preview_shown else 0)  # SWP_NOACTIVATE | SWP_SHOWWINDOW
+                                    u32.SetWindowPos(
+                                        ph,
+                                        HWND_TOPMOST,
+                                        int(round(anim_box[0])),
+                                        int(round(anim_box[1])),
+                                        max(40, int(round(anim_box[2]))),
+                                        max(40, int(round(anim_box[3]))),
+                                        flags,
+                                    )
+                                    preview_shown = True
+                            else:
+                                active_zone = ""
+                                active_snap_rect = None
+                                anim_box = None
+                                if preview_shown and prev_hwnd:
+                                    u32.ShowWindow(prev_hwnd, 0)  # SW_HIDE
+                                    preview_shown = False
                     time.sleep(0.004)
+
+                # Mouse button released! If cursor released inside an Aero Snap zone, snap immediately!
+                if active_zone and active_snap_rect:
+                    self._apply_snap_geometry(active_zone, active_snap_rect)
+                elif not snapped:
+                    self._normal_rect = (last_x, last_y, cur_w, cur_h)
             finally:
+                if prev_hwnd:
+                    u32.DestroyWindow(prev_hwnd)
+                if prev_brush:
+                    g32.DeleteObject(prev_brush)
+                u32.UnregisterClassW(cls_name, hinst)
                 self._drag_busy = False
 
         threading.Thread(target=_drag_worker, daemon=True).start()
@@ -1355,6 +1737,9 @@ class KnowMeDesktopApp:
         def _resize_worker() -> None:
             u32 = _GUI_U32
             hwnd = wt.HWND(self.main_hwnd)
+            self._snap_state = ""
+            self._is_maximized = False
+            self._set_dwm_corners(self.main_hwnd, rounded=True)
             pt0 = wt.POINT()
             rc0 = wt.RECT()
             if not u32.GetCursorPos(ctypes.byref(pt0)) or not u32.GetWindowRect(hwnd, ctypes.byref(rc0)):
@@ -1365,6 +1750,7 @@ class KnowMeDesktopApp:
             min_w, min_h = 980, 650
             SWP_FLAGS = 0x0004 | 0x0010  # SWP_NOZORDER | SWP_NOACTIVATE
             ed = edge.lower()
+            nx, ny, nw, nh = x0, y0, w0, h0
 
             while self.running and (u32.GetAsyncKeyState(0x01) & 0x8000):
                 pt = wt.POINT()
@@ -1388,6 +1774,7 @@ class KnowMeDesktopApp:
                             ny = y0 + dy
                     u32.SetWindowPos(hwnd, wt.HWND(0), nx, ny, nw, nh, SWP_FLAGS)
                 time.sleep(0.005)
+            self._normal_rect = (nx, ny, nw, nh)
 
         threading.Thread(target=_resize_worker, daemon=True).start()
 
@@ -1401,24 +1788,33 @@ class KnowMeDesktopApp:
     def toggle_maximize_main(self) -> bool:
         self._ensure_hwnds()
         if os.name == "nt" and self.main_hwnd:
+            u32 = _GUI_U32
             hwnd = wt.HWND(self.main_hwnd)
-            zoomed = bool(_GUI_U32.IsZoomed(hwnd))
-            if zoomed:
-                _GUI_U32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            rc = wt.RECT()
+            u32.GetWindowRect(hwnd, ctypes.byref(rc))
+            cx = int((rc.left + rc.right) // 2)
+            cy = int((rc.top + rc.bottom) // 2)
+            wa = self._get_monitor_work_area(cx, cy)
+
+            if self._snap_state == "max" or self._is_maximized or bool(u32.IsZoomed(hwnd)):
+                if u32.IsZoomed(hwnd):
+                    u32.ShowWindow(hwnd, 9)
+                if self._normal_rect:
+                    nx, ny, nw, nh = self._normal_rect
+                else:
+                    ww, wh = wa[2] - wa[0], wa[3] - wa[1]
+                    nw, nh = int(ww * 0.76), int(wh * 0.80)
+                    nx, ny = wa[0] + (ww - nw) // 2, wa[1] + (wh - nh) // 2
+                self._snap_state = ""
                 self._is_maximized = False
+                self._set_dwm_corners(self.main_hwnd, rounded=True)
+                u32.SetWindowPos(hwnd, wt.HWND(0), nx, ny, nw, nh, 0x0004 | 0x0020)
             else:
-                _GUI_U32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
-                self._is_maximized = True
+                if not self._snap_state:
+                    self._normal_rect = (int(rc.left), int(rc.top), int(rc.right - rc.left), int(rc.bottom - rc.top))
+                self._apply_snap_geometry("max", (wa[0], wa[1], wa[2] - wa[0], wa[3] - wa[1]))
             return self._is_maximized
-        if not self.main_win:
-            return False
-        if self._is_maximized:
-            self.main_win.restore()
-            self._is_maximized = False
-        else:
-            self.main_win.maximize()
-            self._is_maximized = True
-        return self._is_maximized
+        return False
 
     def hide_main_to_tray(self) -> None:
         self._ensure_hwnds()
@@ -1447,15 +1843,42 @@ class KnowMeDesktopApp:
     def hide_hud(self) -> None:
         if self.hud_win and self._hud_visible:
             self._hud_visible = False
-            self.hud_win.hide()
+            if os.name == "nt" and self.hud_hwnd:
+                _GUI_U32.ShowWindow(wt.HWND(self.hud_hwnd), 0)  # SW_HIDE
+            try:
+                self.hud_win.hide()
+            except Exception:
+                pass
 
-    def toggle_hud_at(self, cursor_x: int, cursor_y: int) -> None:
+    def on_tray_mouse_hover(self, cursor_x: int, cursor_y: int) -> None:
+        now = time.time()
+        self._tray_hover_xy = (cursor_x, cursor_y)
+        self._last_tray_hover_s = now
+        if self._hud_visible or self._hover_dwell_pending:
+            return
+        self._hover_dwell_pending = True
+
+        def _dwell_check() -> None:
+            try:
+                time.sleep(0.16)
+                if not self.running or self._hud_visible:
+                    return
+                # Do not pop hover card if user is clicking/double-clicking
+                if os.name == "nt" and (_GUI_U32.GetAsyncKeyState(0x01) & 0x8000):
+                    return
+                pt = wt.POINT()
+                if os.name == "nt" and _GUI_U32.GetCursorPos(ctypes.byref(pt)):
+                    tx, ty = self._tray_hover_xy
+                    if abs(int(pt.x) - tx) <= 32 and abs(int(pt.y) - ty) <= 32:
+                        self.show_hud_at(int(pt.x), int(pt.y))
+            finally:
+                self._hover_dwell_pending = False
+
+        threading.Thread(target=_dwell_check, daemon=True).start()
+
+    def show_hud_at(self, cursor_x: int, cursor_y: int) -> None:
         if not self.hud_win:
             return
-        if self._hud_visible:
-            self.hide_hud()
-            return
-
         self._ensure_hwnds()
         hud_w, hud_h = 356, 468
         target_x, target_y = cursor_x - hud_w // 2, cursor_y - hud_h - 14
@@ -1468,7 +1891,6 @@ class KnowMeDesktopApp:
             mi.cbSize = ctypes.sizeof(MONITORINFO)
             if hmon and u32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
                 wx1, wy1, wx2, wy2 = mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom
-                # Account for Win32 physical pixels vs pywebview positioning via SetWindowPos directly!
                 dpi = 96
                 try:
                     dpi_x = wt.UINT(96)
@@ -1480,25 +1902,62 @@ class KnowMeDesktopApp:
                 scale = dpi / 96.0
                 pw = int(hud_w * scale)
                 ph = int(hud_h * scale)
-                margin = int(12 * scale)
+                margin = int(10 * scale)
                 target_x = max(wx1 + margin, min(cursor_x - pw // 2, wx2 - pw - margin))
                 target_y = max(wy1 + margin, min(wy2 - ph - margin, cursor_y - ph - margin))
 
-                self.hud_win.show()
+                if not self._hud_visible:
+                    self.hud_win.show()
                 self._ensure_hwnds()
                 if self.hud_hwnd:
                     HWND_TOPMOST = wt.HWND(-1)
-                    SWP_SHOWWINDOW = 0x0040
-                    u32.SetWindowPos(wt.HWND(self.hud_hwnd), HWND_TOPMOST, target_x, target_y, pw, ph, SWP_SHOWWINDOW)
-                    u32.SetForegroundWindow(wt.HWND(self.hud_hwnd))
+                    # SWP_NOACTIVATE | SWP_SHOWWINDOW so hover peek never steals focus or breaks double-click!
+                    u32.SetWindowPos(wt.HWND(self.hud_hwnd), HWND_TOPMOST, target_x, target_y, pw, ph, 0x0010 | 0x0040)
+                self._hud_rect_phys = (target_x, target_y, target_x + pw, target_y + ph)
                 self._hud_visible = True
                 self._hud_opened_at = time.time()
+                self._start_hud_hover_watcher()
                 return
 
         self.hud_win.move(max(20, target_x), max(20, target_y))
         self.hud_win.show()
         self._hud_visible = True
         self._hud_opened_at = time.time()
+
+    def _start_hud_hover_watcher(self) -> None:
+        if os.name != "nt":
+            return
+
+        def _watch() -> None:
+            u32 = _GUI_U32
+            outside_since = 0.0
+            while self.running and self._hud_visible:
+                time.sleep(0.09)
+                if not self._hud_visible:
+                    break
+                pt = wt.POINT()
+                if not u32.GetCursorPos(ctypes.byref(pt)):
+                    continue
+                px, py = int(pt.x), int(pt.y)
+                hx1, hy1, hx2, hy2 = self._hud_rect_phys
+                tx, ty = self._tray_hover_xy
+
+                pad = 20
+                in_hud = (hx1 - pad) <= px <= (hx2 + pad) and (hy1 - pad) <= py <= (hy2 + pad)
+                in_tray = abs(px - tx) <= 42 and abs(py - ty) <= 42
+                # Safe corridor between tray icon and bottom of Mini HUD so moving mouse up into HUD never closes it
+                in_bridge = (min(hx1, tx - 36) <= px <= max(hx2, tx + 36)) and (hy2 - 12 <= py <= max(hy2 + 64, ty + 24))
+
+                if in_hud or in_tray or in_bridge or (time.time() - self._last_tray_hover_s) < 0.22:
+                    outside_since = 0.0
+                else:
+                    if outside_since == 0.0:
+                        outside_since = time.time()
+                    elif (time.time() - outside_since) >= 0.30:
+                        self.hide_hud()
+                        break
+
+        threading.Thread(target=_watch, daemon=True).start()
 
     def quit_app(self) -> None:
         if not self.running:
@@ -1525,9 +1984,39 @@ class KnowMeDesktopApp:
 
     # ── Collector Background Worker & IPC Wake Listener ────────────────────────
 
+    def get_browser_extension_dir(self) -> Path:
+        if getattr(sys, "frozen", False):
+            cand = Path(sys.executable).resolve().parent / "browser_extension"
+            if cand.is_dir():
+                return cand
+        for p in (self.res_dir / "browser_extension", Path(__file__).resolve().parent / "browser_extension"):
+            if p.is_dir():
+                return p
+        return Path(__file__).resolve().parent / "browser_extension"
+
+    def update_browser_event(self, payload: Dict[str, Any]) -> None:
+        with self._browser_lock:
+            self._browser_ext = {
+                "browser": str(payload.get("browser") or ""),
+                "domain": str(payload.get("domain") or "").lower().strip(),
+                "url": str(payload.get("url") or "").strip(),
+                "title": str(payload.get("title") or "").strip(),
+                "fav_icon": str(payload.get("fav_icon") or "").strip(),
+                "audible": bool(payload.get("audible")),
+                "ts_ms": int(time.time() * 1000),
+            }
+
+    def get_browser_ext_snapshot(self) -> Dict[str, Any]:
+        with self._browser_lock:
+            snap = dict(self._browser_ext)
+        age_ms = int(time.time() * 1000) - int(snap.get("ts_ms") or 0)
+        snap["connected"] = 0 <= age_ms <= 45_000 and int(snap.get("ts_ms") or 0) > 0
+        snap["ext_dir"] = str(self.get_browser_extension_dir())
+        return snap
+
     def _close_session(self, now_ms: int) -> None:
         if self.cur_app is not None and now_ms - self.cur_start_ms >= 1500:
-            exe_name, friendly, title, full_path = self.cur_app
+            exe_name, friendly, title, full_path, url_domain, page_url, fav_icon = self.cur_app
             if full_path:
                 register_exe_path(exe_name, full_path)
             ev_id = f"pc-{self.cur_start_ms}"
@@ -1540,11 +2029,14 @@ class KnowMeDesktopApp:
                     "app_name": friendly,
                     "win_title": title,
                     "window_title": title,
+                    "url_domain": url_domain,
                     "start_ms": self.cur_start_ms,
                     "end_ms": now_ms,
                 },
             )
-            self.stats_db.record_session(ev_id, exe_name, friendly, title, self.cur_start_ms, now_ms)
+            self.stats_db.record_session(
+                ev_id, exe_name, friendly, title, self.cur_start_ms, now_ms, url_domain, page_url, fav_icon
+            )
             self._refresh_ram_snapshot()
         self.cur_app = None
         self.cur_start_ms = 0
@@ -1569,11 +2061,6 @@ class KnowMeDesktopApp:
                     if now_s - last_ram_refresh >= 3.0:
                         self._refresh_ram_snapshot()
                         last_ram_refresh = now_s
-                    # Auto-dismiss Mini HUD when user clicks away to any other window
-                    if self._hud_visible and self.hud_hwnd and (now_s - self._hud_opened_at) > 0.45 and os.name == "nt":
-                        fg = _GUI_U32.GetForegroundWindow()
-                        if fg and int(fg) != int(self.hud_hwnd):
-                            self.hide_hud()
 
                     if self.is_paused():
                         self._close_session(now_ms)
@@ -1586,11 +2073,40 @@ class KnowMeDesktopApp:
                         self.idle_s = idle_s
                         bl_exes = {str(x).lower().strip() for x in self.cfg.get("blacklist_exes", []) if x}
                         bl_kws = [str(x) for x in self.cfg.get("blacklist_keywords", []) if x]
-                        active_app = (
-                            None
-                            if (locked or idle_s >= IDLE_CUTOFF_S)
-                            else get_foreground_app_detail(bl_exes, bl_kws)
-                        )
+                        bl_domains = {str(x).lower().strip() for x in self.cfg.get("blacklist_domains", []) if x}
+
+                        ext_snap = self.get_browser_ext_snapshot()
+                        ext_fresh = bool(ext_snap["connected"]) and (now_ms - int(ext_snap["ts_ms"])) <= 25_000
+
+                        fg_raw = None if locked else get_foreground_app_detail(bl_exes, bl_kws)
+                        is_browser_fg = bool(fg_raw and fg_raw[0].lower() in BROWSER_EXES)
+                        audible_keepalive = is_browser_fg and ext_fresh and bool(ext_snap.get("audible"))
+
+                        if locked or (idle_s >= IDLE_CUTOFF_S and not audible_keepalive) or fg_raw is None:
+                            active_app = None
+                        else:
+                            exe_n, fr_n, title_n, fp_n = fg_raw
+                            dom_n, url_n, fav_n = "", "", ""
+                            if is_browser_fg and title_n != "[隐私窗口已脱敏]":
+                                if ext_fresh and (ext_snap["domain"] or ext_snap["title"]):
+                                    dom_n = ext_snap["domain"]
+                                    url_n = ext_snap["url"]
+                                    fav_n = ext_snap["fav_icon"]
+                                    if ext_snap["title"]:
+                                        # Respect privacy keywords on extension title as well
+                                        t_cand = ext_snap["title"]
+                                        if any(kw.lower() in t_cand.lower() for kw in bl_kws if kw):
+                                            title_n = "[隐私网页已脱敏]"
+                                            dom_n, url_n, fav_n = "", "", ""
+                                        else:
+                                            title_n = t_cand[:140]
+                                if not dom_n:
+                                    dom_n = infer_domain_from_title(title_n)
+
+                            if dom_n and is_domain_blacklisted(dom_n, bl_domains):
+                                active_app = None
+                            else:
+                                active_app = (exe_n, fr_n, title_n, fp_n, dom_n, url_n, fav_n)
 
                         if active_app is None:
                             self._close_session(now_ms)
@@ -1600,17 +2116,27 @@ class KnowMeDesktopApp:
                             if active_app[3]:
                                 register_exe_path(active_app[0], active_app[3])
                             self.state_code = "active"
-                            self.state_label = active_app[1]
+                            self.state_label = (
+                                f"{active_app[1]} · {active_app[4]}" if active_app[4] else active_app[1]
+                            )
                             if self.cur_app is None:
                                 self.cur_app = active_app
                                 self.cur_start_ms = now_ms
-                            elif (self.cur_app[0], self.cur_app[1]) != (active_app[0], active_app[1]):
+                            elif (self.cur_app[0], self.cur_app[1], self.cur_app[4]) != (
+                                active_app[0],
+                                active_app[1],
+                                active_app[4],
+                            ):
+                                # App OR website domain changed -> split session immediately!
                                 self._close_session(now_ms)
                                 self.cur_app = active_app
                                 self.cur_start_ms = now_ms
                             else:
-                                # If window title changed inside same app, checkpoint so per-title breakdown stays accurate!
-                                if active_app[2] and active_app[2] != self.cur_app[2] and (now_ms - self.cur_start_ms) >= 4000:
+                                # Same app & domain: split if webpage title/URL changed after >= 3s
+                                if (
+                                    (active_app[2] != self.cur_app[2] or active_app[5] != self.cur_app[5])
+                                    and (now_ms - self.cur_start_ms) >= 3000
+                                ):
                                     self._close_session(now_ms)
                                     self.cur_app = active_app
                                     self.cur_start_ms = now_ms
@@ -1681,14 +2207,30 @@ class KnowMeDesktopApp:
             def log_message(self, format: str, *args: Any) -> None:
                 return  # Silent local bridge
 
-            def _send_json(self, data: Any, status: int = 200) -> None:
+            def _send_json(self, data: Any, status: int = 200, cors: bool = False) -> None:
                 raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
                 self.send_header("Cache-Control", "no-store")
+                if cors:
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type")
                 self.end_headers()
                 self.wfile.write(raw)
+
+            def do_OPTIONS(self) -> None:
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/api/local/browser_event":
+                    self.send_response(204)
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                    self.end_headers()
+                    return
+                self.send_response(404)
+                self.end_headers()
 
             def _send_bytes(self, raw: bytes, content_type: str, status: int = 200, cache_s: int = 0) -> None:
                 self.send_response(status)
@@ -1787,10 +2329,13 @@ class KnowMeDesktopApp:
                                 "exe": app_ref.cur_app[0],
                                 "app_name": app_ref.cur_app[1],
                                 "win_title": app_ref.cur_app[2],
+                                "url_domain": app_ref.cur_app[4],
+                                "fav_icon": app_ref.cur_app[6],
                                 "cur_dur_ms": cur_dur,
                             }
                             if app_ref.cur_app
                             else None,
+                            "browser_ext": app_ref.get_browser_ext_snapshot(),
                             "queue_depth": app_ref._ram_queue_depth,
                             "last_sync_ok": app_ref.last_sync_ok_str,
                             "today_total_ms": app_ref._ram_today_base_ms + cur_dur,
@@ -1958,6 +2503,11 @@ class KnowMeDesktopApp:
                 raw = self._read_body()
                 body = json.loads(raw.decode("utf-8")) if raw else {}
 
+                if path == "/api/local/browser_event":
+                    app_ref.update_browser_event(body)
+                    self._send_json({"ok": True}, cors=True)
+                    return
+
                 if path == "/api/local/win_ctl":
                     act = str(body.get("action") or "").strip()
                     if act == "drag":
@@ -2021,6 +2571,7 @@ class KnowMeDesktopApp:
                         "daily_goal_hours",
                         "blacklist_exes",
                         "blacklist_keywords",
+                        "blacklist_domains",
                     ):
                         if k in body:
                             app_ref.cfg[k] = body[k]
@@ -2060,6 +2611,17 @@ class KnowMeDesktopApp:
                         app_ref.cfg["blacklist_exes"] = cur_list
                         app_ref._save_cfg()
                     self._send_json({"ok": True, "blacklist_exes": app_ref.cfg.get("blacklist_exes", [])})
+                    return
+
+                if path == "/api/local/blacklist_domain_add":
+                    dom = str(body.get("domain", "")).lower().strip()
+                    if dom:
+                        cur_list = [str(x).lower().strip() for x in app_ref.cfg.get("blacklist_domains", []) if x]
+                        if dom not in cur_list:
+                            cur_list.append(dom)
+                        app_ref.cfg["blacklist_domains"] = cur_list
+                        app_ref._save_cfg()
+                    self._send_json({"ok": True, "blacklist_domains": app_ref.cfg.get("blacklist_domains", [])})
                     return
 
                 if path == "/api/local/select_icon":
@@ -2109,19 +2671,33 @@ class KnowMeDesktopApp:
                             if cdir.is_dir():
                                 os.startfile(str(cdir))
                                 break
+                    elif target == "browser_ext_dir":
+                        edir = app_ref.get_browser_extension_dir()
+                        if edir.is_dir():
+                            try:
+                                subprocess.run(["clip.exe"], input=str(edir).encode("utf-16le"), check=False)
+                            except Exception:
+                                pass
+                            os.startfile(str(edir))
+                        self._send_json({"ok": True, "ext_dir": str(edir)})
+                        return
                     self._send_json({"ok": True})
                     return
 
                 self._send_json({"error": "Unknown endpoint"}, 404)
 
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.bind(("127.0.0.1", 0))
-        _, port = sock.getsockname()
-        sock.close()
-
-        srv = ThreadingHTTPServer(("127.0.0.1", port), BridgeHandler)
+        srv: Optional[ThreadingHTTPServer] = None
+        for cand_port in (LOCAL_BRIDGE_PORT, LOCAL_BRIDGE_PORT + 1, 0):
+            try:
+                srv = ThreadingHTTPServer(("127.0.0.1", cand_port), BridgeHandler)
+                break
+            except OSError:
+                continue
+        if srv is None:
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), BridgeHandler)
+        port = int(srv.server_address[1])
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        return int(port)
+        return port
 
     # ── Lifecycle Entry ────────────────────────────────────────────────────────
 

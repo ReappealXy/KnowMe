@@ -112,8 +112,10 @@
         document.getElementById("hudQueueInfo").textContent = `待传 ${st.queue_depth || 0} 条 · ${st.last_sync_ok || ""}`;
 
         if (st.cur_app) {
-          document.getElementById("hudCurIcon").src = iconUrl(st.cur_app.exe, st.cur_app.app_name);
-          document.getElementById("hudCurApp").textContent = st.cur_app.app_name;
+          document.getElementById("hudCurIcon").src = st.cur_app.fav_icon || iconUrl(st.cur_app.exe, st.cur_app.app_name);
+          document.getElementById("hudCurApp").textContent = st.cur_app.url_domain
+            ? `${st.cur_app.app_name} · ${st.cur_app.url_domain}`
+            : st.cur_app.app_name;
           document.getElementById("hudCurDur").textContent = fmtClockSec(st.cur_app.cur_dur_ms);
           document.getElementById("hudCurTitle").textContent = st.cur_app.win_title || st.cur_app.exe;
         } else {
@@ -190,6 +192,7 @@
     openHours: new Set(),
     screenDev: "pc",
     openApps: new Set(),
+    openDomains: new Set(),
     bioCurveMode: "both",
     mapView: "matched",
     localState: null,
@@ -253,11 +256,25 @@
     });
 
     document.getElementById("btnWinMin").addEventListener("click", () => winCtl("minimize"));
-    document.getElementById("btnWinMax").addEventListener("click", () => winCtl("toggle_maximize"));
+    document.getElementById("btnWinMax").addEventListener("click", async () => {
+      const r = await winCtl("toggle_maximize");
+      if (r && typeof r.maximized === "boolean") syncMaxButtonIcon(r.maximized);
+    });
     document.getElementById("btnWinClose").addEventListener("click", () => {
       toast("已最小化至右下角系统托盘常驻");
       setTimeout(() => winCtl("hide_to_tray"), 100);
     });
+  }
+
+  let lastMaxIconState = null;
+  function syncMaxButtonIcon(isMax) {
+    if (lastMaxIconState === isMax) return;
+    lastMaxIconState = isMax;
+    const btn = document.getElementById("btnWinMax");
+    if (!btn) return;
+    btn.innerHTML = isMax
+      ? `<svg class="ico-win" viewBox="0 0 12 12"><rect x="1.8" y="3.5" width="6.7" height="6.7" rx="0.8"/><path d="M3.8 3.5V2a.8.8 0 0 1 .8-.8h5.2a.8.8 0 0 1 .8.8v5.2a.8.8 0 0 1-.8.8H8.5"/></svg>`
+      : `<svg class="ico-win" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1"/></svg>`;
   }
   bindFramelessChrome();
 
@@ -415,6 +432,7 @@
     try {
       const st = await jget("/api/local/state");
       state.localState = st;
+      syncMaxButtonIcon(!!st.is_maximized);
 
       if (st.pending_nav) {
         if (st.pending_nav.date) {
@@ -442,10 +460,12 @@
         document.getElementById("dotPc").className = "mesh-dot is-ok";
         document.getElementById("meshPcVal").textContent = st.queue_depth > 0 ? `待传 ${st.queue_depth}` : "采集中";
         if (st.cur_app) {
-          const icoSrc = iconUrl(st.cur_app.exe, st.cur_app.app_name);
+          const icoSrc = st.cur_app.fav_icon || iconUrl(st.cur_app.exe, st.cur_app.app_name);
           const topIco = document.getElementById("topCurIcon");
-          if (!topIco.src.endsWith(icoSrc)) topIco.src = icoSrc;
-          document.getElementById("topCurApp").textContent = st.cur_app.app_name;
+          if (topIco.getAttribute("src") !== icoSrc) topIco.src = icoSrc;
+          document.getElementById("topCurApp").textContent = st.cur_app.url_domain
+            ? `${st.cur_app.url_domain}`
+            : st.cur_app.app_name;
           document.getElementById("topCurTimer").textContent = fmtClockSec(st.cur_app.cur_dur_ms);
         } else {
           document.getElementById("topCurApp").textContent = st.state_label || "静置等待中";
@@ -457,6 +477,16 @@
       const ratio = st.paused ? 1 : Math.min(1, (st.idle_s || 0) / (st.idle_cutoff_s || 300));
       document.getElementById("topIdleCircle").setAttribute("stroke-dashoffset", (ratio * 56.55).toFixed(2));
 
+      if (st.browser_ext) {
+        const extBadge = document.getElementById("browserExtBadge");
+        if (extBadge) {
+          if (st.browser_ext.connected) {
+            extBadge.textContent = `已连接 · ${st.browser_ext.browser || "浏览器"}${st.browser_ext.audible ? " (音视频播放中)" : ""}`;
+          } else {
+            extBadge.textContent = "待加载扩展 (当前标题兜底)";
+          }
+        }
+      }
       if (state.date === todayStr()) {
         document.getElementById("roPcFocus").textContent = fmtDurMs(st.today_total_ms);
         document.getElementById("roPcSub").textContent = `切换 ${st.switches_today || 0} 次 · 队列 ${st.queue_depth || 0} 条`;
@@ -983,10 +1013,24 @@
   });
 
   function renderScreenDeepView() {
-    const hrs = (state.pcDay && state.pcDay.hourly_mins) ? state.pcDay.hourly_mins : new Array(24).fill(0);
+    const isWebMode = state.screenDev === "web";
+    const hrs = isWebMode
+      ? ((state.pcDay && state.pcDay.web_hourly_mins) ? state.pcDay.web_hourly_mins : new Array(24).fill(0))
+      : ((state.pcDay && state.pcDay.hourly_mins) ? state.pcDay.hourly_mins : new Array(24).fill(0));
     const chartWrap = document.getElementById("hourlyRhythmChart");
     const W = 900, H = 128, padB = 22;
     const colW = W / 24;
+
+    const noteEl = document.getElementById("screenSummaryNote");
+    if (noteEl) {
+      if (isWebMode) {
+        const webTot = (state.pcDay && state.pcDay.web_total_ms) || 0;
+        const siteCnt = ((state.pcDay && state.pcDay.websites) || []).length;
+        noteEl.textContent = `今日网页浏览累计 ${fmtDurMs(webTot)} · 共识别 ${siteCnt} 个站点（点击任意站点可展开具体网页明细）`;
+      } else {
+        noteEl.textContent = "统计本机每小时有效键鼠在场分钟数（锁屏与满 5 分钟静置自动剔除，看视频出声智能防截断）";
+      }
+    }
 
     const barsSvg = hrs.map((mins, h) => {
       const clamped = Math.min(60, mins);
@@ -1004,6 +1048,101 @@
     }).join("");
     chartWrap.innerHTML = `<svg class="rhythm-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${barsSvg}</svg>`;
 
+    const listBox = document.getElementById("screenDeepList");
+
+    if (isWebMode) {
+      const sites = (state.pcDay && state.pcDay.websites) || [];
+      if (!sites.length) {
+        listBox.innerHTML = `
+          <div class="help-copy" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <span>当日暂无已识别的浏览器网页记录（在 Chrome / Edge 浏览网页后自动按站点聚合；加载内置扩展可获得 100% 精确网址与网站图标）。</span>
+            <button type="button" class="btn-primary btn-sm" id="btnQuickOpenExtFromScreen">一键打开浏览器扩展目录</button>
+          </div>`;
+        document.getElementById("btnQuickOpenExtFromScreen")?.addEventListener("click", async () => {
+          await jpost("/api/local/open_path", { target: "browser_ext_dir" });
+          toast("已打开扩展文件夹并将路径复制到剪贴板");
+        });
+        return;
+      }
+
+      const webTotalMs = Math.max(1, sites.reduce((acc, s) => acc + s.duration_ms, 0));
+      const webMaxMs = Math.max(1, sites[0].duration_ms);
+
+      listBox.innerHTML = sites.map((s, idx) => {
+        const pctMax = Math.max(2, Math.round((s.duration_ms / webMaxMs) * 100));
+        const share = Math.round((s.duration_ms / webTotalMs) * 100);
+        const isOpen = state.openDomains.has(s.domain);
+        const fallbackIco = iconUrl("", s.domain);
+        const favSrc = s.fav_icon ? esc(s.fav_icon) : fallbackIco;
+
+        let drawerHtml = "";
+        if (isOpen) {
+          const pageRows = (s.pages || []).map((p) => `
+            <div class="sub-title-row">
+              <div style="min-width:0;flex:1;padding-right:10px">
+                <div class="sub-win-name">${esc(p.title)}</div>
+                ${p.url ? `<div class="mono" style="font-size:12px;color:var(--fg-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.url)}</div>` : ""}
+              </div>
+              <span class="app-dur">${fmtDurMs(p.duration_ms)}</span>
+            </div>`).join("") || `<div class="help-copy">暂无具体网页条目</div>`;
+
+          drawerHtml = `
+            <div class="app-sub-drawer">
+              ${pageRows}
+              <div class="sub-drawer-foot">
+                <span class="help-copy" style="margin:0">来源浏览器：${esc((s.browsers || []).join(" / ") || "浏览器")}</span>
+                <button class="btn-danger-soft btn-sm" data-ban-domain="${esc(s.domain)}">屏蔽该网站域名</button>
+              </div>
+            </div>`;
+        }
+
+        return `
+          <div class="app-item">
+            <button class="app-row-btn" data-toggle-domain="${esc(s.domain)}">
+              <img src="${favSrc}" data-fb="${fallbackIco}" alt="" class="app-ico" />
+              <div class="app-main">
+                <div class="app-top-line">
+                  <span class="app-name">
+                    ${esc(s.domain)}
+                    <span class="app-meta-sub">${(s.pages || []).length} 个网页 · 访问 ${s.visits_count || 1} 次 · 占比 ${share}%</span>
+                  </span>
+                  <span class="app-dur">${fmtDurMs(s.duration_ms)}</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill ${idx === 0 ? "is-top1" : ""}" style="width:${pctMax}%"></div>
+                </div>
+              </div>
+            </button>
+            ${drawerHtml}
+          </div>`;
+      }).join("");
+
+      listBox.querySelectorAll("img[data-fb]").forEach((img) => {
+        img.addEventListener("error", () => {
+          if (img.src !== img.dataset.fb) img.src = img.dataset.fb;
+        }, { once: true });
+      });
+
+      listBox.querySelectorAll("[data-toggle-domain]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const dom = btn.dataset.toggleDomain;
+          if (state.openDomains.has(dom)) state.openDomains.delete(dom);
+          else state.openDomains.add(dom);
+          renderScreenDeepView();
+        });
+      });
+
+      listBox.querySelectorAll("[data-ban-domain]").forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const dom = btn.dataset.banDomain;
+          await jpost("/api/local/blacklist_domain_add", { domain: dom });
+          toast(`已将 ${dom} 加入隐私屏蔽域名，今后访问不再记录`);
+        });
+      });
+      return;
+    }
+
     const pcApps = ((state.pcDay && state.pcDay.apps) || []).map((a) => ({ ...a, dev: "pc" }));
     const phoneApps = ((state.remoteDay && state.remoteDay.screen_usage && state.remoteDay.screen_usage.phone_top_apps) || [])
       .map((a) => ({ exe: a.app_id, app_name: a.app_name, duration_ms: a.duration_ms, sessions_count: 0, titles: [], dev: "phone" }));
@@ -1012,7 +1151,6 @@
     if (state.screenDev === "phone") list = phoneApps;
     else if (state.screenDev === "both") list = [...pcApps, ...phoneApps].sort((a, b) => b.duration_ms - a.duration_ms);
 
-    const listBox = document.getElementById("screenDeepList");
     if (!list.length) {
       listBox.innerHTML = `<div class="help-copy">当前筛选维度下暂无应用活跃记录</div>`;
       return;
@@ -1709,9 +1847,11 @@
     const c = state.localCfg || {};
     const exes = (c.blacklist_exes || []).slice();
     const kws = (c.blacklist_keywords || []).slice();
+    const doms = (c.blacklist_domains || []).slice();
 
     const exeBox = document.getElementById("blacklistExeChips");
     const kwBox = document.getElementById("blacklistKwChips");
+    const domBox = document.getElementById("blacklistDomainChips");
 
     if (window.DawnUI) {
       window.DawnUI.renderDismissChips(
@@ -1722,6 +1862,15 @@
           await jpost("/api/local/config", { blacklist_exes: nextList });
         },
         "暂未添加自定义黑名单软件"
+      );
+      window.DawnUI.renderDismissChips(
+        domBox,
+        doms,
+        async (nextList) => {
+          if (state.localCfg) state.localCfg.blacklist_domains = nextList;
+          await jpost("/api/local/config", { blacklist_domains: nextList });
+        },
+        "暂未添加隐私屏蔽域名"
       );
       window.DawnUI.renderDismissChips(
         kwBox,
@@ -1748,6 +1897,30 @@
     await jpost("/api/local/config", { blacklist_exes: list });
     renderBlacklistChips();
     toast(`已屏蔽 ${v}`);
+  });
+
+  document.getElementById("btnAddBlacklistDomain")?.addEventListener("click", async () => {
+    const inp = document.getElementById("inputBlacklistDomain");
+    let v = (inp.value || "").trim().toLowerCase();
+    if (!v) return;
+    v = v.replace(/^https?:\/\//, "").split("/")[0].replace(/^www\./, "");
+    if (!v) return;
+    const list = (state.localCfg?.blacklist_domains || []).slice();
+    if (!list.includes(v)) list.push(v);
+    if (state.localCfg) state.localCfg.blacklist_domains = list;
+    inp.value = "";
+    await jpost("/api/local/config", { blacklist_domains: list });
+    renderBlacklistChips();
+    toast(`已屏蔽域名 ${v}`);
+  });
+
+  document.getElementById("inputBlacklistDomain")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") document.getElementById("btnAddBlacklistDomain")?.click();
+  });
+
+  document.getElementById("btnOpenBrowserExtDir")?.addEventListener("click", async () => {
+    const r = await jpost("/api/local/open_path", { target: "browser_ext_dir" });
+    toast(`已打开扩展目录并复制路径：${r.ext_dir || ""}`);
   });
 
   document.getElementById("btnAddBlacklistKw").addEventListener("click", async () => {
@@ -1903,6 +2076,15 @@
     const base = [
       { title: "前往：今日全景 (一天的形状)", sub: "页面跳转", run: () => switchTab("overview") },
       { title: "前往：屏幕深潜 (软件与窗口级时长拆解)", sub: "页面跳转", run: () => switchTab("screen") },
+      {
+        title: "前往：浏览器网页与站点时长排行榜",
+        sub: "网页统计",
+        run: () => {
+          state.screenDev = "web";
+          document.querySelectorAll("#screenDeviceTabs .seg-btn").forEach((b) => b.classList.toggle("is-on", b.dataset.sdev === "web"));
+          switchTab("screen");
+        },
+      },
       { title: "前往：足迹地图与动态轨迹回放", sub: "页面跳转", run: () => switchTab("map") },
       { title: "前往：运动、睡眠分期与心率压力曲线", sub: "页面跳转", run: () => switchTab("health") },
       { title: "前往：记忆日志双栏 Markdown 工作台", sub: "页面跳转", run: () => switchTab("journal") },

@@ -373,7 +373,8 @@
                 <span class="panel-note" id="screenSummaryNote">统计本机每小时有效键鼠在场分钟数（锁屏与满 5 分钟静置自动剔除）</span>
               </div>
               <div class="seg-group" id="screenDeviceTabs">
-                <button class="seg-btn is-on" data-sdev="pc">电脑原生深潜 (含窗口标题)</button>
+                <button class="seg-btn is-on" data-sdev="pc">电脑原生深潜</button>
+                <button class="seg-btn" data-sdev="web">网页站点排行</button>
                 <button class="seg-btn" data-sdev="phone">手机应用排行</button>
                 <button class="seg-btn" data-sdev="both">双端合并排行</button>
               </div>
@@ -555,12 +556,33 @@
                 </div>
                 <div id="blacklistExeChips" class="chip-list"></div>
 
+                <div class="sub-heading" style="margin-top:14px">隐私屏蔽网站域名 (访问时不记录)</div>
+                <div class="tag-input-row">
+                  <input type="text" id="inputBlacklistDomain" class="text-input" placeholder="输入域名如 mail.qq.com 回车添加" />
+                  <button id="btnAddBlacklistDomain" class="btn-subtle btn-sm">添加</button>
+                </div>
+                <div id="blacklistDomainChips" class="chip-list"></div>
+
                 <div class="sub-heading" style="margin-top:14px">窗口标题脱敏关键词 (仅记软件时长，隐藏标题)</div>
                 <div class="tag-input-row">
                   <input type="text" id="inputBlacklistKw" class="text-input" placeholder="输入敏感词（已内置 无痕/1Password/Bitwarden）" />
                   <button id="btnAddBlacklistKw" class="btn-subtle btn-sm">添加</button>
                 </div>
                 <div id="blacklistKwChips" class="chip-list"></div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>浏览器网页级时长扩展 (Chrome / Edge)</h2>
+                  <span id="browserExtBadge" class="status-tag">待加载扩展</span>
+                </div>
+                <p class="help-copy">加载内置轻量扩展后，可 100% 精确统计每个网站与具体网页的使用时长、自动提取网站原生图标，并在看视频出声时智能防止 5 分钟闲置误截断（无痕窗口自动跳过）。</p>
+                <div class="action-strip">
+                  <button id="btnOpenBrowserExtDir" class="btn-primary btn-sm">一键打开扩展目录并复制路径</button>
+                </div>
+                <p class="help-copy" style="margin-top:10px;margin-bottom:0">
+                  安装仅需 15 秒：在浏览器地址栏输入 <code class="mono">chrome://extensions</code> 或 <code class="mono">edge://extensions</code> → 打开右上角「开发者模式」→ 点击「加载已解压的扩展程序」→ 直接 <code class="mono">Ctrl+V</code> 粘贴路径选择文件夹即可自动连接。
+                </p>
               </section>
 
               <section class="panel">

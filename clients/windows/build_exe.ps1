@@ -32,6 +32,7 @@ python -m PyInstaller --noconfirm --noconsole --onedir --clean `
     --add-data "$WinDir\desktop_ui;desktop_ui" `
     --add-data "$WinDir\assets;assets" `
     --add-data "$WinDir\icon_candidates;icon_candidates" `
+    --add-data "$WinDir\browser_extension;browser_extension" `
     --collect-all webview `
     --collect-all pythonnet `
     --collect-all clr_loader `
