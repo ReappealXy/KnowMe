@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 from xml.sax.saxutils import escape
@@ -46,6 +46,10 @@ class BrowserClickReq(BaseModel):
 class BrowserTypeReq(BaseModel):
     text: str
     press_enter: bool = False
+
+
+class JournalSaveReq(BaseModel):
+    handwritten: str = ""
 
 
 def _extract_private_token(request: Request) -> str:
@@ -228,6 +232,39 @@ def create_private_app(
         pid = store.add_place_label(body)
         return {"ok": True, "place_id": pid}
 
+    @app.delete("/api/v1/places/{place_id}", dependencies=[Depends(require_private_auth)])
+    def remove_place(place_id: int) -> Dict[str, Any]:
+        deleted = store.delete_place_label(place_id)
+        return {"ok": True, "deleted": deleted}
+
+    @app.get("/api/v1/trends", dependencies=[Depends(require_private_auth)])
+    def get_trends(
+        end_date: Optional[str] = Query(default=None),
+        days: int = Query(default=7, ge=3, le=30),
+    ) -> Dict[str, Any]:
+        base_dt = datetime.strptime(end_date, "%Y-%m-%d") if end_date else datetime.now()
+        series: List[Dict[str, Any]] = []
+        for offset in range(days - 1, -1, -1):
+            d_str = (base_dt - timedelta(days=offset)).strftime("%Y-%m-%d")
+            dv = store.get_day_view(d_str)
+            tot = dv.get("totals") or {}
+            hs = dv.get("health_summary") or {}
+            sleep_min = sum(int(s.get("total_min") or 0) for s in (dv.get("sleep") or []))
+            series.append(
+                {
+                    "date": d_str,
+                    "screen_union_ms": tot.get("combined_screen_union_ms") or 0,
+                    "phone_ms": tot.get("phone_active_ms") or 0,
+                    "pc_ms": tot.get("pc_active_ms") or 0,
+                    "distance_m": tot.get("trip_distance_m") or 0,
+                    "stays_count": tot.get("stays_count") or 0,
+                    "sleep_min": sleep_min,
+                    "steps": hs.get("steps") or 0,
+                    "hr_avg": hs.get("hr_avg"),
+                }
+            )
+        return {"ok": True, "days": series}
+
     @app.post("/api/v1/overrides", dependencies=[Depends(require_private_auth)])
     def create_override(body: StayOverrideCreate) -> Dict[str, Any]:
         oid = store.add_stay_override(body)
@@ -279,6 +316,21 @@ def create_private_app(
             ),
             media_type="application/json",
         )
+
+    @app.post("/api/v1/journal/{local_date}", dependencies=[Depends(require_private_auth)])
+    def save_day_journal(local_date: str, body: JournalSaveReq) -> Dict[str, Any]:
+        day_data = get_day(local_date)
+        auto_block = render_knowme_auto_block(day_data, tz_name=cfg.report_tz)
+        jdir = cfg.data_dir / "journals"
+        jdir.mkdir(parents=True, exist_ok=True)
+        target = jdir / f"{local_date}.md"
+        notes = (body.handwritten or "").strip()
+        parts = [f"# {local_date} 个人记忆档案", auto_block]
+        if notes:
+            parts.append(notes)
+        full_md = "\n\n".join(parts) + "\n"
+        target.write_text(full_md, encoding="utf-8")
+        return {"ok": True, "date": local_date, "markdown": full_md, "auto_block": auto_block}
 
     # ---- LLM Dynamic Settings Endpoints ----
     @app.get("/api/v1/llm/config", dependencies=[Depends(require_private_auth)])

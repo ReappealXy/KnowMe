@@ -9,7 +9,7 @@
 
 1. **一端仅挂一个轻量后台**
    - **Android 端 (`clients/android/`)**：单原生常驻服务（免开 VPN 直连 HTTPS 只写网关），融合高德定位 SDK 室内 Wi-Fi 认店、硬件显著运动传感器静止休眠省电（日耗电 `< 5%`），以及基于 `(packageName, className)` 页面栈的精准应用使用时长统计（自动屏蔽副屏/背屏与系统浮层干扰）。
-   - **Windows 端 (`clients/windows/`)**：独立原生桌面程序 `KnowMe.exe`（可视化今日软件时长排行榜 + 右下角系统托盘常驻 + 锁屏与 5 分钟键鼠闲置自动截断 + 隐私窗口标题脱敏）。
+   - **Windows 端 (`clients/windows/`)**：无边框暗曜流光原生桌面舱 `KnowMe.exe`（Edge WebView2 硬件加速渲染 + DWM 原生圆角 + 240Hz 原生无边框拖拽与八向缩放 + 提取本机 `.exe` 真实高清图标 + 24h 时间激光轴 + 自定义本地缓存目录迁移 + 单击右下角托盘弹出迷你悬浮 HUD + 智能升级版中文安装向导 `KnowMe-Setup-v2.1.0-x64.exe`）。
 2. **公私网物理读写隔离**
    - **`:8090` 公网只写网关**（可经 Tailscale Funnel 暴露 HTTPS）：物理上仅注册 `POST /api/v1/ingest/batch` 与 `GET /ingest/ping`，设备独立 Token 绑定 `source_id` + `batch_id` SHA-256 幂等回执，杜绝公网读取任何个人隐私。
    - **`:8091` 私网核心与看板**：仅限局域网 / VPN 私网访问，提供全维可视化看板、高德 JS API 2.0 服务端安全代理、常去地点围栏管理、小米运动健康真浏览器扫码绑定与大模型动态配置。
@@ -54,10 +54,16 @@ KnowMe/
 │   ├── android/                  # Android 单后台采集端源码 (Kotlin, minSdk 26, targetSdk 35)
 │   │   ├── app/src/main/         # AmapLocationTracker + UsageEventsTracker + CollectorService
 │   │   └── build_apk.ps1         # 一键编译签名输出至 releases/android/
-│   └── windows/                  # Windows 桌面端与系统托盘软件源码
-│       ├── knowme_gui.py         # 带可视化时长排行榜与系统托盘的桌面主程序
-│       ├── knowme_tray.py        # Win32 前台窗口/锁屏/闲置采集核心与离线 SQLite 队列
-│       └── build_exe.ps1         # PyInstaller 一键打包输出至 releases/windows/KnowMe.exe
+│   └── windows/                  # Windows 桌面数字生命舱与正规安装包工程
+│       ├── desktop_ui/           # 暗曜/昼白双主题无边框界面 + 右下角托盘迷你悬浮 HUD
+│       ├── installer/            # Inno Setup 6 完整中文安装工程 (许可协议/快捷方式/knowme://协议/卸载器)
+│       ├── icon_candidates/      # 5 款候选桌面高清图标 (.png + 多尺寸 .ico)
+│       ├── assets/               # 当前生效应用图标与安装向导横幅资源
+│       ├── knowme_gui.py         # Edge WebView2 无边框主程序、DWM 圆角、Win32 托盘与本地代理桥
+│       ├── knowme_tray.py        # Win32 前台窗口/锁屏/闲置采集核心、隐私黑名单与时间橡皮擦
+│       ├── win_icons.py          # Win32 原生 .exe 进程高清图标提取与本地缓存引擎
+│       ├── select_icon.ps1       # 一键切换 1~5 号候选图标脚本
+│       └── build_exe.ps1         # PyInstaller + Inno Setup 6 一键打包完整中文安装程序
 │
 ├── mcp/
 │   └── server.py                 # 本地只读 MCP 服务（stdio JSON-RPC 2.0，零第三方依赖）
@@ -70,7 +76,7 @@ KnowMe/
 │
 └── releases/                     # [本地构建产物，已被 .gitignore 忽略]
     ├── android/                  # 当前最新编译的 Android 安装包 (.apk)
-    └── windows/                  # 当前最新编译的 Windows 独立桌面端 (KnowMe.exe)
+    └── windows/                  # 当前最新编译的 Windows 标准安装程序 (KnowMe-Setup-v2.1.0-x64.exe)
 ```
 
 ---
@@ -92,12 +98,16 @@ uvicorn server.app.main_write:create_write_app --factory --host 127.0.0.1 --port
 uvicorn server.app.main_private:create_private_app --factory --host 0.0.0.0 --port 8091
 ```
 
-### 2. 编译 Windows 桌面客户端 (`clients/windows/`)
+### 2. 编译 Windows 桌面客户端与完整安装程序 (`clients/windows/`)
 ```powershell
+# 可选：在 1~5 号候选图标之间切换（默认 #1 小黑·时间轨迹搬运工）
+.\clients\windows\select_icon.ps1 -Icon 1
+
+# 一键编译桌面端与 Inno Setup 6 简体中文标准安装包
 .\clients\windows\build_exe.ps1
-# 产物输出至：releases\windows\KnowMe.exe
+# 产物输出至：releases\windows\KnowMe-Setup-v2.1.0-x64.exe
 ```
-> 运行时配置与离线队列自动保存在 `%LOCALAPPDATA%\KnowMe\`，与代码仓库完全隔离。
+> 安装向导包含完整中文用户许可协议（EULA）、自定义安装目录、桌面与开始菜单快捷方式、开机自动静默驻留托盘、`knowme://` 系统级唤醒协议注册及标准 Windows「已安装的应用」卸载程序；运行时配置与离线队列保存在 `%LOCALAPPDATA%\KnowMe\`，升级安装自动无损继承。
 
 ### 3. 编译 Android 客户端 (`clients/android/`)
 在 `clients/android/local.properties`（已被 `.gitignore` 忽略）配置 `sdk.dir`、`AMAP_ANDROID_KEY` 及可选预填网关后执行：

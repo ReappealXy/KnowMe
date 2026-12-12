@@ -1,0 +1,733 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KnowMe 知我 · 数字生命舱</title>
+  <script>
+    (function () {
+      const q = new URLSearchParams(location.search);
+      if (q.get("mode") === "hud") {
+        document.documentElement.classList.add("is-hud");
+      }
+      try {
+        const savedTheme = localStorage.getItem("knowme_desktop_theme");
+        if (savedTheme === "light" || savedTheme === "dark") {
+          document.documentElement.dataset.theme = savedTheme;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- 8-Edge Native Win32 Frameless Resize Handles (Main Window Only) -->
+  <div class="rz-handle rz-n" data-edge="top"></div>
+  <div class="rz-handle rz-s" data-edge="bottom"></div>
+  <div class="rz-handle rz-w" data-edge="left"></div>
+  <div class="rz-handle rz-e" data-edge="right"></div>
+  <div class="rz-handle rz-nw" data-edge="topleft"></div>
+  <div class="rz-handle rz-ne" data-edge="topright"></div>
+  <div class="rz-handle rz-sw" data-edge="bottomleft"></div>
+  <div class="rz-handle rz-se" data-edge="bottomright"></div>
+
+  <!-- ===================================================================== -->
+  <!-- MODE B: SINGLE-CLICK SYSTEM TRAY MINI POPOVER HUD (?mode=hud)         -->
+  <!-- ===================================================================== -->
+  <div id="hudApp" class="hud-shell" hidden>
+    <header class="hud-head">
+      <div class="hud-brand">
+        <img src="/assets/app_icon.png" alt="KnowMe" class="hud-logo" />
+        <div>
+          <div class="hud-title">KnowMe 知我</div>
+          <div id="hudStatusText" class="hud-status-line">
+            <span class="pulse-dot is-live" id="hudPulseDot"></span>
+            <span id="hudStateLabel">正在记录电脑专注</span>
+          </div>
+        </div>
+      </div>
+      <button id="btnHudOpenMain" class="btn-subtle btn-sm" title="打开完整数字生命舱">
+        <span>主工作台</span>
+        <svg class="ico" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+      </button>
+    </header>
+
+    <section class="hud-hero-well">
+      <div class="hud-total-row">
+        <div>
+          <div class="hud-caption">今日电脑累计专注</div>
+          <div id="hudTodayTotal" class="hud-big-time">0m</div>
+        </div>
+        <div class="hud-meta-right">
+          <div id="hudSwitches" class="hud-pill">切换 0 次</div>
+          <div id="hudQueueInfo" class="hud-caption">队列 0 条</div>
+        </div>
+      </div>
+
+      <div class="hud-focus-box">
+        <img id="hudCurIcon" src="/assets/app_icon.png" alt="" class="app-ico-sm" />
+        <div class="hud-focus-meta">
+          <div class="hud-focus-top">
+            <span id="hudCurApp" class="hud-cur-name">检测当前窗口…</span>
+            <span id="hudCurDur" class="hud-cur-dur">00:00</span>
+          </div>
+          <div id="hudCurTitle" class="hud-cur-title">移动键鼠或切换窗口后实时更新</div>
+        </div>
+      </div>
+
+      <div class="hud-idle-bar-wrap" title="5 分钟无键鼠操作自动截断计时">
+        <div id="hudIdleFill" class="hud-idle-fill" style="width:100%"></div>
+      </div>
+    </section>
+
+    <section class="hud-top-list">
+      <div class="hud-sec-head">
+        <span>今日高频软件</span>
+        <button id="btnHudDeepScreen" class="link-btn">查看窗口明细</button>
+      </div>
+      <div id="hudTopApps" class="hud-bars"></div>
+    </section>
+
+    <footer class="hud-actions">
+      <button id="btnHudPause" class="hud-act-btn">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+        <span id="hudPauseTxt">暂停 30m</span>
+      </button>
+      <button id="btnHudErase15" class="hud-act-btn">
+        <svg class="ico" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+        <span>抹除近15m</span>
+      </button>
+      <button id="btnHudSync" class="hud-act-btn">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        <span>立即同步</span>
+      </button>
+      <button id="btnHudJournal" class="hud-act-btn">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
+        <span>今日日志</span>
+      </button>
+    </footer>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODE A: FRAMELESS DARK OBSIDIAN MAIN LIFELOG COCKPIT                  -->
+  <!-- ===================================================================== -->
+  <div id="mainApp" class="app-shell">
+    <!-- Collapsible Left Navigation Rail -->
+    <aside id="sidebar" class="nav-rail">
+      <div class="rail-brand" id="railDragBrand">
+        <img src="/assets/app_icon.png" alt="KnowMe" class="brand-logo" id="mainBrandLogo" />
+        <div class="brand-copy">
+          <span class="brand-title">KnowMe 知我</span>
+          <span class="brand-ver">Lifelog Cockpit v2.1</span>
+        </div>
+      </div>
+
+      <nav class="rail-menu" id="railMenu" aria-label="主导航">
+        <div class="rail-active-pill" id="railActivePill"></div>
+        <button class="nav-item is-active" data-tab="overview" data-idx="0" title="今日全景 (一天的形状)">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+          <span class="nav-label">今日全景</span>
+        </button>
+        <button class="nav-item" data-tab="screen" data-idx="1" title="屏幕深潜 (软件与窗口下钻)">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+          <span class="nav-label">屏幕深潜</span>
+        </button>
+        <button class="nav-item" data-tab="map" data-idx="2" title="足迹地图 (高德矢量与轨迹回放)">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M20 10c0 5.5-8 12-8 12s-8-6.5-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span class="nav-label">足迹地图</span>
+        </button>
+        <button class="nav-item" data-tab="health" data-idx="3" title="运动与体征 (睡眠分期与心率压力)">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <span class="nav-label">运动与体征</span>
+        </button>
+        <button class="nav-item" data-tab="journal" data-idx="4" title="记忆日志 (Markdown 双栏工作台)">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+          <span class="nav-label">记忆日志</span>
+        </button>
+        <button class="nav-item" data-tab="settings" data-idx="5" title="隐私与设置 (缓存目录 · 橡皮擦 · 连接)">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span class="nav-label">隐私与设置</span>
+        </button>
+      </nav>
+
+      <div class="rail-spacer" id="railDragSpacer"></div>
+
+      <!-- Multi-Device Mesh Live Status Capsule -->
+      <div class="mesh-capsule" id="meshStatusBox">
+        <div class="mesh-row" title="本机 Windows 屏幕专注采集器">
+          <span class="mesh-dot is-ok" id="dotPc"></span>
+          <span class="mesh-name">Windows 本机</span>
+          <span class="mesh-val" id="meshPcVal">在线</span>
+        </div>
+        <div class="mesh-row" title="Android 手机单后台采集端">
+          <span class="mesh-dot" id="dotPhone"></span>
+          <span class="mesh-name">Android 手机</span>
+          <span class="mesh-val" id="meshPhoneVal">检测中</span>
+        </div>
+        <div class="mesh-row" title="小米运动健康云同步桥">
+          <span class="mesh-dot" id="dotWatch"></span>
+          <span class="mesh-name">小米穿戴</span>
+          <span class="mesh-val" id="meshWatchVal">检测中</span>
+        </div>
+        <div class="mesh-row" title="SER7 7x24 私有数据中枢">
+          <span class="mesh-dot" id="dotHub"></span>
+          <span class="mesh-name">SER7 中枢</span>
+          <span class="mesh-val" id="meshHubVal">连接中</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Right Workspace -->
+    <div class="workspace">
+      <!-- Custom Frameless Window Titlebar -->
+      <header class="titlebar" id="customTitlebar">
+        <div class="tb-left no-drag">
+          <button id="btnToggleRail" class="icon-btn" title="收起/展开导航栏 (Ctrl+B)" aria-label="切换侧栏">
+            <svg class="ico" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
+
+          <div class="date-machine">
+            <button id="btnPrevDay" class="icon-btn-sm" title="前一天 (Alt+←)" aria-label="前一天">
+              <svg class="ico" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <input type="date" id="datePicker" aria-label="选择日期" />
+            <button id="btnNextDay" class="icon-btn-sm" title="后一天 (Alt+→)" aria-label="后一天">
+              <svg class="ico" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+            <button id="btnYesterday" class="btn-chip">昨天</button>
+            <button id="btnToday" class="btn-chip">今天</button>
+          </div>
+
+          <button id="btnOpenCmdPalette" class="cmd-trigger-btn" title="全局命令与快速搜索 (Ctrl+K)">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span>搜索 / 命令</span>
+            <kbd class="kbd-tag">Ctrl K</kbd>
+          </button>
+        </div>
+
+        <div class="tb-drag-zone" id="tbDragZone"></div>
+
+        <!-- Live Focus Breathing Capsule -->
+        <div class="live-capsule no-drag" id="liveCapsule">
+          <span class="pulse-dot is-live" id="topPulseDot"></span>
+          <img id="topCurIcon" src="/assets/app_icon.png" alt="" class="capsule-app-ico" />
+          <div class="capsule-text">
+            <span id="topCurApp" class="capsule-app">正在监听焦点</span>
+            <span id="topCurTimer" class="capsule-dur">00:00</span>
+          </div>
+          <svg class="idle-ring" viewBox="0 0 24 24" title="5 分钟无键鼠动作自动截断">
+            <circle class="idle-ring-bg" cx="12" cy="12" r="9" />
+            <circle class="idle-ring-fg" id="topIdleCircle" cx="12" cy="12" r="9" stroke-dasharray="56.55" stroke-dashoffset="0" />
+          </svg>
+          <button id="btnQuickPause" class="capsule-act" title="暂停或恢复采集">暂停</button>
+        </div>
+
+        <!-- Toolbar Utilities & Native Frameless Window Controls -->
+        <div class="tb-right no-drag">
+          <button id="btnSyncAll" class="icon-btn" title="立即同步本机队列并触发 AI 精算">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button id="btnToggleTheme" class="icon-btn" title="切换暗曜流光 / 极简昼白主题">
+            <svg class="ico" id="icoTheme" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </button>
+
+          <div class="win-controls">
+            <button id="btnWinMin" class="win-btn" title="最小化" aria-label="最小化">
+              <svg class="ico-win" viewBox="0 0 12 12"><path d="M2 6h8"/></svg>
+            </button>
+            <button id="btnWinMax" class="win-btn" title="最大化 / 还原" aria-label="最大化">
+              <svg class="ico-win" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1"/></svg>
+            </button>
+            <button id="btnWinClose" class="win-btn is-close" title="最小化到系统托盘常驻" aria-label="隐藏至托盘">
+              <svg class="ico-win" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Scrollable Viewport -->
+      <main class="viewport" id="mainViewport">
+
+        <!-- =============================================================== -->
+        <!-- VIEW 1: 今日全景 (OVERVIEW + 24H LASER TIME-SCRUBBER)           -->
+        <!-- =============================================================== -->
+        <section id="view-overview" class="view-pane is-active">
+          <!-- Tabular Readout Strip (No nested cards, pure precision typography) -->
+          <div class="readout-strip">
+            <div class="readout-cell">
+              <div class="readout-label">本机今日专注</div>
+              <div class="readout-val" id="roPcFocus">0m</div>
+              <div class="readout-sub" id="roPcSub">窗口切换 0 次 · 待传 0 条</div>
+            </div>
+            <div class="readout-cell">
+              <div class="readout-label">跨端屏幕并集</div>
+              <div class="readout-val" id="roScreenUnion">--</div>
+              <div class="readout-sub" id="roScreenSub">手机 -- · 电脑 --</div>
+            </div>
+            <div class="readout-cell">
+              <div class="readout-label">空间里程与停留</div>
+              <div class="readout-val" id="roSpatial">-- km</div>
+              <div class="readout-sub" id="roSpatialSub">-- 处停留 · -- 个轨迹点</div>
+            </div>
+            <div class="readout-cell">
+              <div class="readout-label">睡眠与恢复</div>
+              <div class="readout-val" id="roSleep">--</div>
+              <div class="readout-sub" id="roSleepSub">深睡 -- · 浅睡 -- · REM --</div>
+            </div>
+            <div class="readout-cell">
+              <div class="readout-label">步数与体征</div>
+              <div class="readout-val" id="roHealth">--</div>
+              <div class="readout-sub" id="roHealthSub">心率 -- · 压力 -- · 血氧 --</div>
+            </div>
+          </div>
+
+          <!-- 24h Multi-Track Laser Time-Scrubber Panel -->
+          <section class="panel">
+            <div class="panel-head">
+              <div class="panel-title-wrap">
+                <h2>一天的形状</h2>
+                <span class="panel-note">滑动时间轴可透视任意时刻的空间位置、电脑窗口、手机应用与心率</span>
+              </div>
+              <div class="panel-tools">
+                <div class="seg-group" id="tlScopeTabs" role="tablist">
+                  <button class="seg-btn is-on" data-range="0,24">全天 24h</button>
+                  <button class="seg-btn" data-range="6,14">上午</button>
+                  <button class="seg-btn" data-range="12,20">下午</button>
+                  <button class="seg-btn" data-range="18,24">夜晚</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="scrubber-stage" id="scrubberStage">
+              <div id="scrubberTracks" class="scrubber-tracks"></div>
+              <div id="scrubberAxis" class="scrubber-axis"></div>
+              <div id="scrubberLaser" class="scrubber-laser" hidden></div>
+              <div id="scrubberHud" class="scrubber-hud" hidden></div>
+            </div>
+
+            <div class="track-legend">
+              <span><i class="lg-dot c-sleep"></i>睡眠分期</span>
+              <span><i class="lg-dot c-stay"></i>空间停留</span>
+              <span><i class="lg-dot c-trip"></i>移动出行</span>
+              <span><i class="lg-dot c-pc"></i>电脑专注</span>
+              <span><i class="lg-dot c-phone"></i>手机活跃</span>
+              <span><i class="lg-dot c-sport"></i>专项运动</span>
+            </div>
+          </section>
+
+          <!-- Split Overview Grid: Hourly Accordion Stream + Live Native App Bars -->
+          <div class="overview-grid">
+            <section class="panel">
+              <div class="panel-head">
+                <div class="panel-title-wrap">
+                  <h2>按小时生命流水</h2>
+                  <span class="panel-note">点击任意小时展开该时段的全部电脑窗口、手机与地点切片</span>
+                </div>
+                <div class="seg-group" id="hourlyFilterTabs">
+                  <button class="seg-btn is-on" data-hf="all">全部</button>
+                  <button class="seg-btn" data-hf="pc">电脑</button>
+                  <button class="seg-btn" data-hf="phone">手机</button>
+                  <button class="seg-btn" data-hf="spatial">地点</button>
+                </div>
+              </div>
+              <div id="hourlyStream" class="hourly-list"></div>
+            </section>
+
+            <div class="side-column">
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>专注番茄冲刺 & 近 7 日趋势</h2>
+                  <span id="pomoBadge" class="mini-tag tag-stay">待命</span>
+                </div>
+                <div class="pomo-bar">
+                  <div class="pomo-timer-box">
+                    <span id="pomoClock" class="pomo-clock">25:00</span>
+                    <span id="pomoSub" class="panel-note">点击开启沉浸冲刺</span>
+                  </div>
+                  <div class="pomo-btns">
+                    <button class="btn-chip" data-pomo="25">25m</button>
+                    <button class="btn-chip" data-pomo="45">45m</button>
+                    <button id="btnPomoStop" class="btn-subtle btn-sm" hidden>结束</button>
+                  </div>
+                </div>
+                <div id="weekTrendMini" class="week-trend-mini"></div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>本机软件实时排行</h2>
+                  <button class="link-btn" data-jump="screen">下钻窗口明细 →</button>
+                </div>
+                <div id="ovPcTopList" class="app-rank-list"></div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>今日停留足迹</h2>
+                  <button class="link-btn" data-jump="map">打开轨迹回放 →</button>
+                </div>
+                <div id="ovStayQuickList" class="stay-quick-list"></div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 2: 屏幕深潜 (SCREEN DEEP-DIVE + WINDOW TITLE DRILL-DOWN)   -->
+        <!-- =============================================================== -->
+        <section id="view-screen" class="view-pane">
+          <section class="panel">
+            <div class="panel-head">
+              <div class="panel-title-wrap">
+                <h2>24 小时专注节律光谱</h2>
+                <span class="panel-note" id="screenSummaryNote">统计本机每小时有效键鼠在场分钟数（锁屏与满 5 分钟静置自动剔除）</span>
+              </div>
+              <div class="seg-group" id="screenDeviceTabs">
+                <button class="seg-btn is-on" data-sdev="pc">电脑原生深潜 (含窗口标题)</button>
+                <button class="seg-btn" data-sdev="phone">手机应用排行</button>
+                <button class="seg-btn" data-sdev="both">双端合并排行</button>
+              </div>
+            </div>
+            <div id="hourlyRhythmChart" class="rhythm-chart-wrap"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div class="panel-title-wrap">
+                <h2>软件与窗口级时长拆解</h2>
+                <span class="panel-note">点击任意电脑软件行可展开具体窗口标题/项目时长分布，或一键加入隐私黑名单</span>
+              </div>
+            </div>
+            <div id="screenDeepList" class="deep-app-list"></div>
+          </section>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 3: 足迹地图 (VECTOR AMAP + ANIMATED TRAJECTORY PLAYBACK)   -->
+        <!-- =============================================================== -->
+        <section id="view-map" class="view-pane">
+          <div class="map-cockpit">
+            <section class="panel map-main-panel">
+              <div class="panel-head">
+                <div class="panel-title-wrap">
+                  <h2>全天空间轨迹与动态回放</h2>
+                  <span class="panel-note" id="mapStatsNote">高德道路纠偏贴路视图</span>
+                </div>
+                <div class="panel-tools">
+                  <div class="seg-group" id="mapLayerTabs">
+                    <button class="seg-btn is-on" data-mview="matched">道路纠偏贴路</button>
+                    <button class="seg-btn" data-mview="observed">原始定位点</button>
+                  </div>
+                  <button id="btnExportGpx" class="btn-subtle btn-sm">导出 GPX</button>
+                </div>
+              </div>
+
+              <div class="map-stage-wrap">
+                <div id="amapStage" class="amap-stage">正在初始化矢量地图引擎…</div>
+
+                <!-- Trajectory Playback Floating Controller -->
+                <div class="playback-bar" id="mapPlaybackBar">
+                  <button id="btnPlayTrack" class="play-btn" title="播放/暂停当日轨迹回放">
+                    <svg class="ico" id="icoPlayTrack" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor"/></svg>
+                  </button>
+                  <span id="playTimeLabel" class="play-time">--:--</span>
+                  <input type="range" id="playSlider" min="0" max="1000" value="0" class="play-slider" />
+                  <button id="btnPlaySpeed" class="btn-chip">1×</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel map-side-panel">
+              <div class="panel-head">
+                <h2>行程与停留点校准</h2>
+              </div>
+              <!-- Inline Rename / Geofence Editor Drawer (hidden until editing) -->
+              <div id="stayEditDrawer" class="inline-editor" hidden>
+                <div class="editor-title" id="stayEditHeader">校准停留地点名称</div>
+                <input type="text" id="stayEditInput" class="text-input" placeholder="输入准确地点（如：家、办公室、中国移动营业厅）" />
+                <label class="chk-row">
+                  <input type="checkbox" id="stayEditGeofence" checked />
+                  <span>设为 90 米私人常去围栏（今后到达自动命名）</span>
+                </label>
+                <div class="editor-btns">
+                  <button id="btnSaveStayEdit" class="btn-primary btn-sm">保存并重算</button>
+                  <button id="btnCancelStayEdit" class="btn-subtle btn-sm">取消</button>
+                </div>
+              </div>
+              <div id="mapSpatialList" class="spatial-stream"></div>
+            </section>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 4: 运动与体征 (SLEEP SPECTRUM + HR/STRESS CURVES + 11 KPI) -->
+        <!-- =============================================================== -->
+        <section id="view-health" class="view-pane">
+          <div class="health-top-grid">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>睡眠分期光谱</h2>
+                <span class="panel-note" id="sleepWindowNote">夜间主睡与午间小憩自动合并</span>
+              </div>
+              <div id="sleepSpectrumBox" class="sleep-spectrum-box"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2>专项运动记录</h2>
+                <button id="btnSyncMiQuick" class="btn-subtle btn-sm">同步手环数据</button>
+              </div>
+              <div id="workoutsBox" class="workouts-box"></div>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div class="panel-title-wrap">
+                <h2>全天心率与压力连续曲线</h2>
+                <span class="panel-note">鼠标移入曲线可查看每分钟精确心率 (bpm) 与精神压力指数</span>
+              </div>
+              <div class="seg-group" id="bioCurveTabs">
+                <button class="seg-btn is-on" data-curve="both">心率 + 压力双轨</button>
+                <button class="seg-btn" data-curve="hr">仅看心率</button>
+                <button class="seg-btn" data-curve="stress">仅看压力</button>
+              </div>
+            </div>
+            <div id="bioCurveStage" class="bio-curve-stage"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>小米穿戴 11 项全维生理矩阵</h2>
+            </div>
+            <div id="biometricMatrix" class="bio-matrix"></div>
+          </section>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 5: 记忆日志 (DUAL-PANE MARKDOWN DAILY JOURNAL STUDIO)      -->
+        <!-- =============================================================== -->
+        <section id="view-journal" class="view-pane">
+          <div class="journal-studio">
+            <section class="panel">
+              <div class="panel-head">
+                <div class="panel-title-wrap">
+                  <h2>客观生命轨迹摘要 (KNOWME:AUTO)</h2>
+                  <span class="panel-note">由全端真实数据自动汇聚，刷新不会覆盖右侧手写随笔</span>
+                </div>
+                <div class="panel-tools">
+                  <button id="btnRefreshJournalAuto" class="btn-subtle btn-sm">重新拉取客观摘要</button>
+                  <button id="btnOpenJournalDir" class="btn-subtle btn-sm">打开日志文件夹</button>
+                </div>
+              </div>
+              <pre id="journalAutoPreview" class="md-preview-box">正在加载当日客观档案…</pre>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div class="panel-title-wrap">
+                  <h2>个人手写复盘与思考</h2>
+                  <span class="panel-note" id="journalPathNote">保存至本地 Markdown 档案</span>
+                </div>
+                <button id="btnSaveJournal" class="btn-primary btn-sm">保存今日日志 (Ctrl+S)</button>
+              </div>
+              <textarea id="journalEditor" class="md-editor-box" placeholder="在这里写下今天的想法、卡点、灵感或心情…&#10;&#10;KnowMe 采用区块隔离合并算法，后台每 15 分钟自动更新客观数据时，你的手写文字 100% 永久保留。"></textarea>
+            </section>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 6: 隐私与设置 (PRIVACY ERASER + ICON STUDIO + CONNECTIONS) -->
+        <!-- =============================================================== -->
+        <section id="view-settings" class="view-pane">
+          <div class="settings-grid">
+            <!-- Left Column: Privacy Eraser, Blacklist & Icon Switcher -->
+            <div class="settings-col">
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>隐私后悔药与采集控制</h2>
+                </div>
+                <p class="help-copy">随时暂停屏幕窗口记录，或一键擦除刚刚一段时间内本机记录的软件焦点与待上传队列。</p>
+
+                <div class="action-strip">
+                  <button class="btn-subtle" data-pause-min="15">暂停 15 分钟</button>
+                  <button class="btn-subtle" data-pause-min="30">暂停 30 分钟</button>
+                  <button class="btn-subtle" data-pause-min="60">暂停 1 小时</button>
+                  <button class="btn-primary" data-pause-min="0">立即恢复记录</button>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="erase-box">
+                  <div>
+                    <div class="sub-heading">擦除最近本机焦点记录</div>
+                    <div class="help-copy">同时清理本机统计库与尚未上传至网关的离线队列事件</div>
+                  </div>
+                  <div class="erase-btns">
+                    <button id="btnErase15m" class="btn-danger-soft">抹除近 15 分钟</button>
+                    <button id="btnErase60m" class="btn-danger-soft">抹除近 1 小时</button>
+                  </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="sub-heading">隐私黑名单软件 (完全不记录)</div>
+                <div class="tag-input-row">
+                  <input type="text" id="inputBlacklistExe" class="text-input" placeholder="输入进程名如 keepass.exe 回车添加" />
+                  <button id="btnAddBlacklistExe" class="btn-subtle btn-sm">添加</button>
+                </div>
+                <div id="blacklistExeChips" class="chip-list"></div>
+
+                <div class="sub-heading" style="margin-top:14px">窗口标题脱敏关键词 (仅记软件时长，隐藏标题)</div>
+                <div class="tag-input-row">
+                  <input type="text" id="inputBlacklistKw" class="text-input" placeholder="输入敏感词（已内置 无痕/1Password/Bitwarden）" />
+                  <button id="btnAddBlacklistKw" class="btn-subtle btn-sm">添加</button>
+                </div>
+                <div id="blacklistKwChips" class="chip-list"></div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>桌面与托盘图标画廊</h2>
+                  <button id="btnOpenIconFolder" class="link-btn">打开图标源文件夹 →</button>
+                </div>
+                <p class="help-copy">已默认启用图一「小黑 · 时间轨迹搬运工」，点击任意候选可即时热切换本软件与右下角托盘图标。</p>
+                <div id="iconGalleryGrid" class="icon-gallery"></div>
+              </section>
+            </div>
+
+            <!-- Right Column: Storage Manager, Server Sync, System Integration, MiHealth & LLM -->
+            <div class="settings-col">
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>本地数据与缓存存储目录管家</h2>
+                  <span id="storageTotalTag" class="status-tag">计算中…</span>
+                </div>
+                <p class="help-copy">可自由将本地离线数据库与软件图标缓存迁移至 D 盘或其他自定义文件夹，不占用 C 盘空间，迁移时自动无损拷贝全部历史记录。</p>
+
+                <div class="storage-meter-grid" id="storageBreakdown">
+                  <div class="bio-tile"><div class="bio-label">统计与离线库</div><div class="bio-val" id="stDbSize">--</div><div class="bio-sub">pc_queue.db</div></div>
+                  <div class="bio-tile"><div class="bio-label">软件图标缓存</div><div class="bio-val" id="stIconSize">--</div><div class="bio-sub" id="stIconCount">0 个图标</div></div>
+                  <div class="bio-tile"><div class="bio-label">所在磁盘可用</div><div class="bio-val" id="stDiskFree">--</div><div class="bio-sub">剩余空间</div></div>
+                </div>
+
+                <div class="field-block" style="margin-top:12px">
+                  <label for="cfgDataDir">当前本地缓存与数据库存放路径</label>
+                  <div class="tag-input-row" style="margin-bottom:0">
+                    <input type="text" id="cfgDataDir" class="text-input mono" placeholder="例如 D:\KnowMeData" />
+                    <button id="btnPickDataDir" class="btn-subtle btn-sm">浏览…</button>
+                  </div>
+                </div>
+
+                <div class="action-strip" style="margin-top:12px">
+                  <button id="btnMigrateStorage" class="btn-primary btn-sm">无缝迁移至该文件夹</button>
+                  <button id="btnCleanCache" class="btn-subtle btn-sm">清理缓存并压缩数据库</button>
+                  <button id="btnOpenAppDir" class="btn-subtle btn-sm">打开当前目录</button>
+                </div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>服务器连接与 Windows 系统集成</h2>
+                  <button id="btnOpenWebDash" class="link-btn">浏览器打开网页端 →</button>
+                </div>
+
+                <label class="form-field">
+                  <span>开机自动静默启动并驻留右下角托盘</span>
+                  <input type="checkbox" id="cfgAutostart" class="toggle-chk" />
+                </label>
+
+                <div class="field-block">
+                  <label for="cfgWriteUrl">公网/内网只写采集网关 URL (:8090 / Funnel)</label>
+                  <input type="text" id="cfgWriteUrl" class="text-input mono" placeholder="https://your-knowme-host.ts.net" />
+                </div>
+
+                <div class="field-block">
+                  <label for="cfgDeviceToken">本机独立写入 Token (win-mainpc)</label>
+                  <input type="password" id="cfgDeviceToken" class="text-input mono" placeholder="Bearer device write token" />
+                </div>
+
+                <div class="field-block">
+                  <label for="cfgPrivateUrl">私网核心查询地址 (:8091)</label>
+                  <input type="text" id="cfgPrivateUrl" class="text-input mono" placeholder="http://172.16.2.13:8091" />
+                </div>
+
+                <div class="field-block">
+                  <label for="cfgPrivateToken">私网看板读取 Token</label>
+                  <input type="password" id="cfgPrivateToken" class="text-input mono" placeholder="X-Token for private core" />
+                </div>
+
+                <div class="field-block">
+                  <label for="cfgJournalDir">本地个人 Markdown 日志自动同步目录</label>
+                  <div class="tag-input-row" style="margin-bottom:0">
+                    <input type="text" id="cfgJournalDir" class="text-input mono" placeholder="D:\个人档案\日志" />
+                    <button id="btnPickJournalDir" class="btn-subtle btn-sm">浏览…</button>
+                  </div>
+                </div>
+
+                <div class="action-strip" style="margin-top:14px">
+                  <button id="btnSaveLocalCfg" class="btn-primary">保存本机设置并立即同步</button>
+                </div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head">
+                  <h2>小米运动健康 & AI 地点常识裁判</h2>
+                  <span id="miAuthTag" class="status-tag">检测中</span>
+                </div>
+                <div class="action-strip">
+                  <button id="btnMiQrStart" class="btn-primary btn-sm">生成小米官方扫码二维码</button>
+                  <button id="btnMiSync30" class="btn-subtle btn-sm">增量同步手环数据</button>
+                </div>
+                <div id="miQrViewport" class="mi-qr-box" hidden>
+                  <div class="help-copy">使用小米手机「设置 → 小米账号 → 右上角扫码」确认登录（支持直接点击下方实时画面）：</div>
+                  <img id="miLiveImg" src="/assets/app_icon.png" alt="Xiaomi Official Auth Viewport" />
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="field-row-2">
+                  <div class="field-block">
+                    <label for="llmBaseUrl">大模型 API Base URL</label>
+                    <input type="text" id="llmBaseUrl" class="text-input mono" placeholder="https://api.deepseek.com/v1" />
+                  </div>
+                  <div class="field-block">
+                    <label for="llmModel">模型名称</label>
+                    <input type="text" id="llmModel" class="text-input mono" placeholder="deepseek-chat" />
+                  </div>
+                </div>
+                <div class="field-block">
+                  <label for="llmApiKey">API Key (<span id="llmKeyHint">留空沿用小主机已存密钥</span>)</label>
+                  <input type="password" id="llmApiKey" class="text-input mono" placeholder="sk-..." />
+                </div>
+                <div class="action-strip" style="margin-top:10px">
+                  <button id="btnSaveLlmCfg" class="btn-subtle btn-sm">保存模型配置</button>
+                  <button id="btnTestLlmCfg" class="btn-subtle btn-sm">测试模型连通延迟</button>
+                  <span id="llmTestMsg" class="help-copy"></span>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Ctrl+K Command Palette Overlay -->
+  <div id="cmdPaletteOverlay" class="cmd-overlay" hidden>
+    <div class="cmd-dialog" role="dialog" aria-label="全局命令面板">
+      <div class="cmd-search-row">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" id="cmdSearchInput" placeholder="输入页面、软件名、日期或快捷指令 (ESC 关闭)…" autocomplete="off" />
+      </div>
+      <div id="cmdResultList" class="cmd-results"></div>
+    </div>
+  </div>
+
+  <!-- Global Non-Blocking Toast Feedback -->
+  <div id="toastHost" class="toast-host" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

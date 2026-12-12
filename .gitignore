@@ -26,6 +26,8 @@ local.properties
 *.exe
 *.spec
 *.ico
+!clients/windows/assets/*.ico
+!clients/windows/icon_candidates/*.ico
 
 # Python
 __pycache__/

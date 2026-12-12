@@ -817,6 +817,21 @@ class KnowMeDB:
         finally:
             conn.close()
 
+    def delete_place_label(self, place_id: int) -> bool:
+        now_ms = int(time.time() * 1000)
+        with self._write_lock:
+            conn = self.connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                cur = conn.execute("DELETE FROM place_labels WHERE id=?", (place_id,))
+                deleted = int(cur.rowcount or 0) > 0
+                if deleted:
+                    conn.execute("UPDATE day_state SET input_rev = input_rev + 1, updated_ms = ?", (now_ms,))
+                conn.execute("COMMIT;")
+                return deleted
+            finally:
+                conn.close()
+
     def add_stay_override(self, item: StayOverrideCreate) -> int:
         now_ms = int(time.time() * 1000)
         d_str = ms_to_local_date(item.start_ms, self.report_tz)

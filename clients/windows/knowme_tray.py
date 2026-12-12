@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""KnowMe Windows Lightweight Background Screen-Focus Collector (Zero Third-Party Dependencies).
+"""KnowMe Windows Lightweight Background Screen-Focus Collector & Local Persistence Engine.
 
 - Uses Win32 ctypes (GetForegroundWindow, QueryFullProcessImageNameW, GetLastInputInfo, OpenInputDesktop).
 - Cuts off active focus after 5 minutes of keyboard/mouse idle or Windows Lock Screen.
+- Supports user-configurable Privacy Blacklist (excluded executables & title keywords) + Privacy Time Eraser.
 - Persists events to %LOCALAPPDATA%\\KnowMe\\pc_queue.db (outside Git repo) and batch-uploads to KnowMe write gateway.
 - Periodically updates local handwritten-safe daily Markdown journal if configured.
 """
@@ -21,15 +22,58 @@ import sys
 import time
 import urllib.error
 import urllib.request
-import uuid
+import winreg
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "KnowMe"
+BOOTSTRAP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "KnowMe"
+BOOTSTRAP_FILE = BOOTSTRAP_DIR / "bootstrap.json"
+KNOWME_REG_KEY = r"Software\KnowMe"
+
+
+def resolve_data_dir() -> Path:
+    """Resolve user-customizable local data & cache directory (env -> bootstrap.json -> HKCU registry -> default)."""
+    env_p = os.environ.get("KNOWME_DATA_DIR", "").strip()
+    if env_p:
+        return Path(env_p)
+    if BOOTSTRAP_FILE.is_file():
+        try:
+            b = json.loads(BOOTSTRAP_FILE.read_text(encoding="utf-8"))
+            dp = str(b.get("data_dir") or "").strip()
+            if dp:
+                return Path(dp)
+        except Exception:
+            pass
+    if os.name == "nt":
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, KNOWME_REG_KEY, 0, winreg.KEY_READ) as k:
+                val, _ = winreg.QueryValueEx(k, "DataDir")
+                if val and str(val).strip():
+                    return Path(str(val).strip())
+        except Exception:
+            pass
+    return BOOTSTRAP_DIR
+
+
+def save_custom_data_dir_pointer(new_dir: Path) -> None:
+    BOOTSTRAP_DIR.mkdir(parents=True, exist_ok=True)
+    resolved = str(new_dir.resolve())
+    BOOTSTRAP_FILE.write_text(json.dumps({"data_dir": resolved}, ensure_ascii=False, indent=2), encoding="utf-8")
+    if os.name == "nt":
+        try:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KNOWME_REG_KEY) as k:
+                winreg.SetValueEx(k, "DataDir", 0, winreg.REG_SZ, resolved)
+        except Exception:
+            pass
+
+
+APP_DIR = resolve_data_dir()
 CFG_PATH = APP_DIR / "desktop_config.json"
 QUEUE_DB = APP_DIR / "pc_queue.db"
 LOG_PATH = APP_DIR / "collector.log"
+ICON_CACHE_DIR = APP_DIR / "icon_cache"
+IPC_CMD_PATH = BOOTSTRAP_DIR / "ipc_command.json"
 
 IDLE_CUTOFF_S = 300.0
 POLL_INTERVAL_S = 2.0
@@ -39,7 +83,7 @@ JOURNAL_SYNC_INTERVAL_S = 900.0
 
 LOCK_EXES = {"lockapp.exe", "logonui.exe", "scrnsave.scr"}
 IGNORE_EXES = {"searchhost.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe"}
-PRIVACY_TITLE_KEYWORDS = ("1password", "bitwarden", "keepass", "无痕", "incognito", "inprivate", "密码管理器")
+DEFAULT_PRIVACY_KEYWORDS = ("1password", "bitwarden", "keepass", "无痕", "incognito", "inprivate", "密码管理器")
 
 FRIENDLY_APP_NAMES = {
     "antigravity.exe": "Antigravity",
@@ -69,11 +113,44 @@ FRIENDLY_APP_NAMES = {
     "potplayermini64.exe": "PotPlayer",
     "cloudmusic.exe": "网易云音乐",
     "qqmusic.exe": "QQ音乐",
+    "knowme.exe": "KnowMe 知我",
 }
 
 
 class LASTINPUTINFO(ctypes.Structure):
     _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+
+
+_TRAY_U32 = ctypes.WinDLL("user32", use_last_error=True) if os.name == "nt" else None
+_TRAY_K32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
+
+
+def _configure_tray_win32_types() -> None:
+    if os.name != "nt":
+        return
+    u32 = _TRAY_U32
+    k32 = _TRAY_K32
+    u32.OpenInputDesktop.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    u32.OpenInputDesktop.restype = wt.HANDLE
+    u32.CloseDesktop.argtypes = [wt.HANDLE]
+    u32.CloseDesktop.restype = wt.BOOL
+    u32.GetForegroundWindow.argtypes = []
+    u32.GetForegroundWindow.restype = wt.HWND
+    u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+    u32.GetWindowThreadProcessId.restype = wt.DWORD
+    u32.GetWindowTextLengthW.argtypes = [wt.HWND]
+    u32.GetWindowTextLengthW.restype = ctypes.c_int
+    u32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+    u32.GetWindowTextW.restype = ctypes.c_int
+    k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    k32.OpenProcess.restype = wt.HANDLE
+    k32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+    k32.QueryFullProcessImageNameW.restype = wt.BOOL
+    k32.CloseHandle.argtypes = [wt.HANDLE]
+    k32.CloseHandle.restype = wt.BOOL
+
+
+_configure_tray_win32_types()
 
 
 def _setup_logging() -> logging.Logger:
@@ -99,8 +176,7 @@ def acquire_single_instance_mutex() -> Optional[int]:
 
 
 def is_workstation_locked() -> bool:
-    u32 = ctypes.windll.user32
-    # DESKTOP_SWITCHDESKTOP = 0x0100
+    u32 = _TRAY_U32
     hdesk = u32.OpenInputDesktop(0, False, 0x0100)
     if not hdesk:
         return True
@@ -109,8 +185,8 @@ def is_workstation_locked() -> bool:
 
 
 def get_idle_seconds() -> float:
-    u32 = ctypes.windll.user32
-    k32 = ctypes.windll.kernel32
+    u32 = _TRAY_U32
+    k32 = _TRAY_K32
     lii = LASTINPUTINFO()
     lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
     if not u32.GetLastInputInfo(ctypes.byref(lii)):
@@ -120,10 +196,13 @@ def get_idle_seconds() -> float:
     return elapsed_ms / 1000.0
 
 
-def get_foreground_app() -> Optional[Tuple[str, str, str]]:
-    """Return (exe_basename, friendly_name, scrubbed_title) or None."""
-    u32 = ctypes.windll.user32
-    k32 = ctypes.windll.kernel32
+def get_foreground_app_detail(
+    blacklist_exes: Optional[Set[str]] = None,
+    extra_privacy_keywords: Optional[List[str]] = None,
+) -> Optional[Tuple[str, str, str, str]]:
+    """Return (exe_basename, friendly_name, scrubbed_title, full_exe_path) or None."""
+    u32 = _TRAY_U32
+    k32 = _TRAY_K32
 
     hwnd = u32.GetForegroundWindow()
     if not hwnd:
@@ -134,15 +213,16 @@ def get_foreground_app() -> Optional[Tuple[str, str, str]]:
     if not pid.value:
         return None
 
-    # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     hproc = k32.OpenProcess(0x1000, False, pid.value)
     exe_name = ""
+    full_path = ""
     if hproc:
         try:
             buf = ctypes.create_unicode_buffer(1024)
             size = wt.DWORD(1024)
             if k32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
-                exe_name = os.path.basename(buf.value)
+                full_path = buf.value
+                exe_name = os.path.basename(full_path)
         finally:
             k32.CloseHandle(hproc)
 
@@ -152,6 +232,8 @@ def get_foreground_app() -> Optional[Tuple[str, str, str]]:
     low_exe = exe_name.lower()
     if low_exe in LOCK_EXES or low_exe in IGNORE_EXES:
         return None
+    if blacklist_exes and low_exe in blacklist_exes:
+        return None
 
     tlen = u32.GetWindowTextLengthW(hwnd)
     title = ""
@@ -160,16 +242,32 @@ def get_foreground_app() -> Optional[Tuple[str, str, str]]:
         u32.GetWindowTextW(hwnd, tbuf, len(tbuf))
         title = tbuf.value.strip()
 
-    if any(kw in title.lower() for kw in PRIVACY_TITLE_KEYWORDS):
+    # Ignore internal KnowMe tray popover flash
+    if low_exe in ("knowme.exe", "python.exe", "pythonw.exe") and title == "KnowMe Quick HUD":
+        return None
+
+    priv_kws = list(DEFAULT_PRIVACY_KEYWORDS)
+    if extra_privacy_keywords:
+        priv_kws.extend(k.lower().strip() for k in extra_privacy_keywords if k and k.strip())
+
+    if title and any(kw in title.lower() for kw in priv_kws):
         title = "[隐私窗口已脱敏]"
-    elif len(title) > 120:
-        title = title[:120]
+    elif len(title) > 140:
+        title = title[:140]
 
     friendly = FRIENDLY_APP_NAMES.get(low_exe)
     if not friendly:
         stem = exe_name[:-4] if low_exe.endswith(".exe") else exe_name
         friendly = stem[:1].upper() + stem[1:] if stem else exe_name
-    return exe_name, friendly, title
+    return exe_name, friendly, title, full_path
+
+
+def get_foreground_app() -> Optional[Tuple[str, str, str]]:
+    """Backward-compatible 3-tuple wrapper."""
+    det = get_foreground_app_detail()
+    if not det:
+        return None
+    return det[0], det[1], det[2]
 
 
 class LocalEventQueue:
@@ -233,6 +331,18 @@ class LocalEventQueue:
         finally:
             conn.close()
 
+    def erase_since_ms(self, cutoff_ms: int) -> int:
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            cur = conn.execute(
+                "DELETE FROM queue WHERE kind='pc.focus' AND occurred_ms >= ?",
+                (cutoff_ms,),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
+        finally:
+            conn.close()
+
     def count(self) -> int:
         conn = sqlite3.connect(str(self.db_path))
         try:
@@ -288,12 +398,12 @@ def flush_once(queue: LocalEventQueue, cfg: Dict[str, Any], log: logging.Logger)
     return False
 
 
-def sync_local_journal_if_configured(cfg: Dict[str, Any], log: logging.Logger) -> None:
+def sync_local_journal_if_configured(cfg: Dict[str, Any], log: logging.Logger) -> Optional[Path]:
     jdir = cfg.get("journal_dir", "").strip()
     priv_url = cfg.get("private_url", "").strip().rstrip("/")
     priv_tok = cfg.get("private_token", "").strip()
     if not (jdir and priv_url and priv_tok):
-        return
+        return None
 
     today = datetime.now().strftime("%Y-%m-%d")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -306,11 +416,10 @@ def sync_local_journal_if_configured(cfg: Dict[str, Any], log: logging.Logger) -
             data = json.loads(resp.read().decode("utf-8"))
         auto_block = data.get("auto_block", "")
         if not auto_block:
-            return
+            return None
 
         target_dir = Path(jdir)
-        if not target_dir.is_dir():
-            return
+        target_dir.mkdir(parents=True, exist_ok=True)
         target_file = target_dir / f"{today}.md"
         auto_start = "<!-- KNOWME:AUTO:START -->"
         auto_end = "<!-- KNOWME:AUTO:END -->"
@@ -319,7 +428,13 @@ def sync_local_journal_if_configured(cfg: Dict[str, Any], log: logging.Logger) -
             existing = target_file.read_text(encoding="utf-8")
             i1, i2 = existing.find(auto_start), existing.find(auto_end)
             if 0 <= i1 < i2:
-                merged = existing[:i1].rstrip("\n") + "\n\n" + auto_block + "\n\n" + existing[i2 + len(auto_end) :].lstrip("\n")
+                merged = (
+                    existing[:i1].rstrip("\n")
+                    + "\n\n"
+                    + auto_block
+                    + "\n\n"
+                    + existing[i2 + len(auto_end) :].lstrip("\n")
+                )
             else:
                 lines = existing.splitlines()
                 if lines and lines[0].startswith("# "):
@@ -329,8 +444,10 @@ def sync_local_journal_if_configured(cfg: Dict[str, Any], log: logging.Logger) -
             target_file.write_text(merged, encoding="utf-8")
         else:
             target_file.write_text(data.get("markdown", ""), encoding="utf-8")
+        return target_file
     except Exception as exc:
         log.warning("Local journal sync skipped: %s", exc)
+        return None
 
 
 def install_startup_vbs() -> Path:
@@ -357,7 +474,7 @@ def run_collector_loop(log: logging.Logger) -> None:
     cfg = json.loads(CFG_PATH.read_text(encoding="utf-8"))
     queue = LocalEventQueue(QUEUE_DB)
 
-    cur_app: Optional[Tuple[str, str, str]] = None
+    cur_app: Optional[Tuple[str, str, str, str]] = None
     cur_start_ms: int = 0
     last_flush = 0.0
     last_hb = 0.0
@@ -366,7 +483,7 @@ def run_collector_loop(log: logging.Logger) -> None:
     def _close_session(now_ms: int) -> None:
         nonlocal cur_app, cur_start_ms
         if cur_app is not None and now_ms - cur_start_ms >= 1500:
-            exe_name, friendly, title = cur_app
+            exe_name, friendly, title, _full = cur_app
             ev_id = f"pc-{cur_start_ms}"
             queue.enqueue(
                 ev_id,
@@ -375,6 +492,7 @@ def run_collector_loop(log: logging.Logger) -> None:
                 {
                     "exe": exe_name,
                     "app_name": friendly,
+                    "win_title": title,
                     "window_title": title,
                     "start_ms": cur_start_ms,
                     "end_ms": now_ms,
@@ -390,13 +508,17 @@ def run_collector_loop(log: logging.Logger) -> None:
         try:
             locked = is_workstation_locked()
             idle_s = get_idle_seconds()
-            active_app = None if (locked or idle_s >= IDLE_CUTOFF_S) else get_foreground_app()
+            bl_exes = {str(x).lower().strip() for x in cfg.get("blacklist_exes", []) if x}
+            bl_kws = [str(x) for x in cfg.get("blacklist_keywords", []) if x]
+            active_app = (
+                None
+                if (locked or idle_s >= IDLE_CUTOFF_S)
+                else get_foreground_app_detail(bl_exes, bl_kws)
+            )
 
             if active_app is None:
                 _close_session(now_ms)
             else:
-                # Match by (exe, friendly_name) so minor tab title changes within same app don't fragment,
-                # or update latest title while keeping session clean; checkpoint every 120s for live dashboard!
                 if cur_app is None:
                     cur_app = active_app
                     cur_start_ms = now_ms
@@ -405,11 +527,9 @@ def run_collector_loop(log: logging.Logger) -> None:
                     cur_app = active_app
                     cur_start_ms = now_ms
                 else:
-                    # Same app still focused: keep freshest non-empty title & checkpoint every 120s
                     if active_app[2]:
                         cur_app = active_app
                     if (now_ms - cur_start_ms) >= int(CHECKPOINT_MAX_S * 1000):
-                        # Upsert growing session with same event_id (pc-{cur_start_ms}) or roll segment
                         _close_session(now_ms)
                         cur_app = active_app
                         cur_start_ms = now_ms
