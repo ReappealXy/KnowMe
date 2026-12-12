@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>KnowMe 知我 · 数字生命舱</title>
+  <title>KnowMe</title>
   <script>
     (function () {
       const q = new URLSearchParams(location.search);
@@ -39,7 +39,7 @@
       <div class="hud-brand">
         <img src="/assets/app_icon.png" alt="KnowMe" class="hud-logo" />
         <div>
-          <div class="hud-title">KnowMe 知我</div>
+          <div class="hud-title">KnowMe</div>
           <div id="hudStatusText" class="hud-status-line">
             <span class="pulse-dot is-live" id="hudPulseDot"></span>
             <span id="hudStateLabel">正在记录电脑专注</span>
@@ -117,7 +117,7 @@
       <div class="rail-brand" id="railDragBrand">
         <img src="/assets/app_icon.png" alt="KnowMe" class="brand-logo" id="mainBrandLogo" />
         <div class="brand-copy">
-          <span class="brand-title">KnowMe 知我</span>
+          <span class="brand-title">KnowMe</span>
           <span class="brand-ver">Lifelog Cockpit v2.1</span>
         </div>
       </div>
@@ -339,17 +339,7 @@
                   <h2>专注番茄冲刺 & 近 7 日趋势</h2>
                   <span id="pomoBadge" class="mini-tag tag-stay">待命</span>
                 </div>
-                <div class="pomo-bar">
-                  <div class="pomo-timer-box">
-                    <span id="pomoClock" class="pomo-clock">25:00</span>
-                    <span id="pomoSub" class="panel-note">点击开启沉浸冲刺</span>
-                  </div>
-                  <div class="pomo-btns">
-                    <button class="btn-chip" data-pomo="25">25m</button>
-                    <button class="btn-chip" data-pomo="45">45m</button>
-                    <button id="btnPomoStop" class="btn-subtle btn-sm" hidden>结束</button>
-                  </div>
-                </div>
+                <div id="dawnPomoMount"></div>
                 <div id="weekTrendMini" class="week-trend-mini"></div>
               </section>
 
@@ -546,28 +536,15 @@
               <section class="panel">
                 <div class="panel-head">
                   <h2>隐私后悔药与采集控制</h2>
+                  <span class="panel-note">按住 Alt 键可浮现全局快捷键键帽</span>
                 </div>
-                <p class="help-copy">随时暂停屏幕窗口记录，或一键擦除刚刚一段时间内本机记录的软件焦点与待上传队列。</p>
+                <p class="help-copy">采用对数刻度磁吸滑块设定暂停时长，或掀开座舱防误触保险护盖回溯抹除本机记录与待传队列。</p>
 
-                <div class="action-strip">
-                  <button class="btn-subtle" data-pause-min="15">暂停 15 分钟</button>
-                  <button class="btn-subtle" data-pause-min="30">暂停 30 分钟</button>
-                  <button class="btn-subtle" data-pause-min="60">暂停 1 小时</button>
-                  <button class="btn-primary" data-pause-min="0">立即恢复记录</button>
-                </div>
+                <div id="dawnPauseSliderMount"></div>
 
                 <div class="divider"></div>
 
-                <div class="erase-box">
-                  <div>
-                    <div class="sub-heading">擦除最近本机焦点记录</div>
-                    <div class="help-copy">同时清理本机统计库与尚未上传至网关的离线队列事件</div>
-                  </div>
-                  <div class="erase-btns">
-                    <button id="btnErase15m" class="btn-danger-soft">抹除近 15 分钟</button>
-                    <button id="btnErase60m" class="btn-danger-soft">抹除近 1 小时</button>
-                  </div>
-                </div>
+                <div id="dawnGuardedEraserMount"></div>
 
                 <div class="divider"></div>
 
@@ -728,6 +705,7 @@
   <!-- Global Non-Blocking Toast Feedback -->
   <div id="toastHost" class="toast-host" aria-live="polite"></div>
 
+  <script src="/dawn_micro.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

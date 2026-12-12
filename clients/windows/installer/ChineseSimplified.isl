@@ -80,7 +80,7 @@ SelectLanguageTitle=选择安装语言
 SelectLanguageLabel=请选择安装过程中使用的语言。
 
 ClickNext=点击「下一步」继续，或点击「取消」退出安装。
-BeveledLabel=KnowMe 知我 · 个人全维度数字记忆系统
+BeveledLabel=KnowMe · 个人全维度数字记忆系统
 BrowseDialogTitle=选择文件夹
 BrowseDialogLabel=请在下方列表中选择目标文件夹，然后点击「确定」。
 NewFolderName=新建文件夹

@@ -113,7 +113,7 @@ FRIENDLY_APP_NAMES = {
     "potplayermini64.exe": "PotPlayer",
     "cloudmusic.exe": "网易云音乐",
     "qqmusic.exe": "QQ音乐",
-    "knowme.exe": "KnowMe 知我",
+    "knowme.exe": "KnowMe",
 }
 
 

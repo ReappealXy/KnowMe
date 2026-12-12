@@ -67,7 +67,7 @@ from knowme_tray import (
 from win_icons import get_app_icon_png, register_exe_path
 
 APP_VERSION = "2.1.0"
-MAIN_WIN_TITLE = "KnowMe 知我 · 数字生命舱"
+MAIN_WIN_TITLE = "KnowMe"
 HUD_WIN_TITLE = "KnowMe Quick HUD"
 WAKE_EVENT_NAME = "Local\\KnowMeDesktopWakeEvent"
 MUTEX_NAME = "Local\\KnowMeWindowsCollectorSingleton"
@@ -657,7 +657,7 @@ class Win32TrayController:
             return
         threading.Thread(target=self._run_loop, daemon=True).start()
 
-    def refresh_state(self, tip: str = "KnowMe 知我 · 数字生命舱") -> None:
+    def refresh_state(self, tip: str = "KnowMe · 数字生命舱") -> None:
         if not self.hwnd or os.name != "nt":
             return
         nid = NOTIFYICONDATAW()
@@ -786,7 +786,7 @@ class Win32TrayController:
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
         nid.uCallbackMessage = WM_TRAYICON
         nid.hIcon = self._hicon_normal
-        nid.szTip = "KnowMe 知我 · 单击查看状态卡 / 双击打开主舱"
+        nid.szTip = "KnowMe · 单击查看状态卡 / 双击打开主舱"
         sh32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
 
         msg = wt.MSG()
@@ -1180,7 +1180,7 @@ class KnowMeDesktopApp:
             self._close_session(now_ms)
             self.paused_until_s = time.time() + minutes * 60.0
         self.tray.refresh_state(
-            "KnowMe 知我 · 已暂停记录" if self.is_paused() else "KnowMe 知我 · 正在记录电脑专注"
+            "KnowMe · 已暂停记录" if self.is_paused() else "KnowMe · 正在记录电脑专注"
         )
 
     def erase_recent_minutes(self, minutes: int) -> Dict[str, int]:

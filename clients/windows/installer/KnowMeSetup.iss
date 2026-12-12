@@ -1,5 +1,5 @@
 ﻿; =============================================================================
-; KnowMe 知我 v2.1.0 — Smart Upgrade-Aware Windows x64 Installer (Inno Setup 6)
+; KnowMe v2.1.0 — Smart Upgrade-Aware Windows x64 Installer (Inno Setup 6)
 ; Features:
 ;   - Auto-detects previous installation folder & skips directory prompt on upgrade
 ;   - Custom Local Cache & Database Directory chooser (auto-remembered on upgrade)
@@ -8,7 +8,7 @@
 ;   - Graceful pre-install/uninstall shutdown & Explorer icon cache refresh
 ; =============================================================================
 
-#define MyAppName "KnowMe 知我"
+#define MyAppName "KnowMe"
 #define MyAppExeName "KnowMe.exe"
 #define MyAppVersion "2.1.0"
 #define MyAppPublisher "KnowMe Project"
@@ -32,7 +32,7 @@ AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=KnowMe 知我 · 个人全维度数字记忆桌面客户端安装程序
+VersionInfoDescription=KnowMe · 个人全维度数字记忆桌面客户端安装程序
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 
@@ -44,10 +44,10 @@ PrivilegesRequiredOverridesAllowed=dialog
 DefaultDirName={autopf}\KnowMe
 DefaultGroupName={#MyAppName}
 UsePreviousAppDir=yes
-UsePreviousGroup=yes
+UsePreviousGroup=no
 UsePreviousTasks=yes
 UsePreviousPrivileges=yes
-DisableDirPage=auto
+DisableDirPage=no
 DisableProgramGroupPage=auto
 DisableWelcomePage=no
 ChangesAssociations=yes
@@ -65,8 +65,8 @@ Compression=lzma2/fast
 SolidCompression=yes
 OutputDir={#OutputDirPath}
 OutputBaseFilename=KnowMe-Setup-v{#MyAppVersion}-x64
-CloseApplications=force
-AppMutex=Local\KnowMeWindowsCollectorSingleton
+CloseApplications=no
+RestartApplications=no
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
@@ -80,11 +80,18 @@ Name: "urlprotocol"; Description: "注册 knowme:// 系统级唤醒协议（支�
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "LICENSE_CN.txt"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+Type: files; Name: "{autodesktop}\KnowMe 知我.lnk"
+Type: filesandordirs; Name: "{userprograms}\KnowMe 知我"
+Type: filesandordirs; Name: "{commonprograms}\KnowMe 知我"
+Type: files; Name: "{group}\KnowMe 知我.lnk"
+Type: files; Name: "{group}\KnowMe 知我 (静默驻留托盘).lnk"
+Type: files; Name: "{group}\卸载 KnowMe 知我.lnk"
+
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "打开 KnowMe 知我 数字生命舱"
-Name: "{group}\{#MyAppName} (静默驻留托盘)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Comment: "后台静默启动并驻留右下角托盘"
-Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"; Comment: "卸载 KnowMe 知我"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Comment: "打开 KnowMe 知我 数字生命舱"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "打开 KnowMe"
+Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"; Comment: "卸载 KnowMe"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Comment: "打开 KnowMe"
 
 [Registry]
 ; 持久化记录用户选择的本地缓存与数据库存放路径
@@ -134,24 +141,31 @@ begin
   if not HasExistingDataDir then
     SavedDataDir := ExpandConstant('{localappdata}\KnowMe');
 
+  if IsUpgradeInstall then
+  begin
+    WizardForm.DirEdit.Text := PrevAppPath;
+    WizardForm.DirEdit.Enabled := False;
+    WizardForm.DirBrowseButton.Enabled := False;
+    WizardForm.SelectDirBrowseLabel.Caption :=
+      '已自动定位您上次的安装目录（升级模式下路径已锁定为只读，直接点击「下一步」即可原位更新；如需更换安装位置请先卸载旧版）。';
+  end;
+
   DataDirPage := CreateInputDirPage(
     wpSelectDir,
-    '选择本地缓存与统计数据存储目录',
-    '您希望将离线事件队列、统计数据库与软件图标缓存存放在哪里？',
-    '为避免占用系统盘（C 盘）空间，您可以将其指定到任意数据盘文件夹（安装后也可随时在软件「设置」页一键无缝迁移）。',
+    '本地缓存与统计数据存储目录',
+    '离线事件队列、统计数据库与软件图标缓存的存放路径',
+    '为避免占用系统盘（C 盘）空间，首次安装可指定到任意数据盘文件夹；升级模式下自动锁定继承当前数据目录（进入软件「隐私与设置」页可随时一键无损迁移）。',
     False,
     'KnowMeData'
   );
   DataDirPage.Add('本地缓存与数据库文件夹：');
   DataDirPage.Values[0] := SavedDataDir;
-end;
 
-function ShouldSkipPage(PageID: Integer): Boolean;
-begin
-  Result := False;
-  { On upgrade, if user already configured or used DataDir previously, skip re-prompting automatically! }
-  if (PageID = DataDirPage.ID) and (IsUpgradeInstall or HasExistingDataDir) then
-    Result := True;
+  if IsUpgradeInstall or HasExistingDataDir then
+  begin
+    DataDirPage.Edits[0].Enabled := False;
+    DataDirPage.Buttons[0].Enabled := False;
+  end;
 end;
 
 function GetSelectedDataDir(Param: String): String;
@@ -192,10 +206,11 @@ begin
     if FileExists(ExistingExe) then
     begin
       Exec(ExistingExe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-      Sleep(350);
+      Sleep(300);
     end;
   end;
-  Exec('taskkill.exe', '/F /IM KnowMe.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /T /IM KnowMe.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(300);
 end;
 
 function IsWebView2Installed(): Boolean;

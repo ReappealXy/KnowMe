@@ -200,9 +200,9 @@
     uiConfig: null,
     localCfg: null,
     editingStayIdx: null,
-    // Pomodoro state
-    pomoEndMs: 0,
-    pomoTotalMs: 25 * 60000,
+    // Pomodoro radial widget instance
+    pomoWidget: null,
+    dateRollDir: 1,
     // Trajectory playback state
     mapInstance: null,
     mapBeacon: null,
@@ -289,10 +289,13 @@
   }
   document.getElementById("btnToggleRail").addEventListener("click", toggleSidebar);
 
-  // ── Navigation, Sliding Active Pill & Choreographed Transitions ──────────
-  function updateRailPill(idx) {
+  // ── Navigation, DawnUI Worm-Stretch Pill & Choreographed Transitions ─────
+  function updateRailPill(idx, prevIdx = idx) {
+    const menu = document.getElementById("railMenu");
     const pill = document.getElementById("railActivePill");
-    if (pill) {
+    if (window.DawnUI && menu && pill) {
+      window.DawnUI.updateRailWorm(menu, pill, idx, prevIdx);
+    } else if (pill) {
       pill.style.transform = `translateY(${idx * 42}px)`;
     }
   }
@@ -300,11 +303,11 @@
   function switchTab(tab) {
     const targetPane = document.getElementById(`view-${tab}`);
     if (!targetPane) return;
-    const oldIdx = TAB_ORDER.indexOf(state.tab);
+    const oldIdx = Math.max(0, TAB_ORDER.indexOf(state.tab));
     const newIdx = Math.max(0, TAB_ORDER.indexOf(tab));
     state.tab = tab;
 
-    updateRailPill(newIdx);
+    updateRailPill(newIdx, oldIdx);
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b.dataset.tab === tab));
     document.querySelectorAll(".view-pane").forEach((p) => {
       p.classList.remove("is-active", "dir-up");
@@ -329,6 +332,7 @@
   });
 
   function shiftDate(delta) {
+    state.dateRollDir = delta >= 0 ? 1 : -1;
     const dt = new Date(state.date + "T12:00:00");
     dt.setDate(dt.getDate() + delta);
     state.date = dt.toISOString().slice(0, 10);
@@ -342,18 +346,23 @@
   document.getElementById("btnYesterday")?.addEventListener("click", () => {
     const dt = new Date();
     dt.setDate(dt.getDate() - 1);
-    state.date = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    const nextD = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    state.dateRollDir = nextD >= state.date ? 1 : -1;
+    state.date = nextD;
     datePicker.value = state.date;
     state.openHours.clear();
     refreshAllData();
   });
   document.getElementById("btnToday").addEventListener("click", () => {
-    state.date = todayStr();
+    const nextD = todayStr();
+    state.dateRollDir = nextD >= state.date ? 1 : -1;
+    state.date = nextD;
     datePicker.value = state.date;
     refreshAllData();
   });
   datePicker.addEventListener("change", () => {
     if (datePicker.value) {
+      state.dateRollDir = datePicker.value >= state.date ? 1 : -1;
       state.date = datePicker.value;
       state.openHours.clear();
       refreshAllData();
@@ -538,21 +547,28 @@
     }
   }
 
+  function setRollMetric(id, text) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (window.DawnUI) window.DawnUI.rollText(el, text, state.dateRollDir);
+    else el.textContent = text;
+  }
+
   function renderOverviewReadouts() {
     const pcMs = state.pcDay ? state.pcDay.total_ms : 0;
     const pcSw = state.pcDay ? state.pcDay.switches : 0;
-    document.getElementById("roPcFocus").textContent = fmtDurMs(pcMs);
+    setRollMetric("roPcFocus", fmtDurMs(pcMs));
     document.getElementById("roPcSub").textContent = `窗口切换 ${pcSw} 次 · 本机实测`;
 
     const rd = state.remoteDay;
     if (!rd) {
-      document.getElementById("roScreenUnion").textContent = fmtDurMs(pcMs);
+      setRollMetric("roScreenUnion", fmtDurMs(pcMs));
       document.getElementById("roScreenSub").textContent = `本机 ${fmtDurMs(pcMs)} · 中枢未连接`;
-      document.getElementById("roSpatial").textContent = "-- km";
+      setRollMetric("roSpatial", "-- km");
       document.getElementById("roSpatialSub").textContent = "连接 SER7 中枢后显示足迹";
-      document.getElementById("roSleep").textContent = "--";
+      setRollMetric("roSleep", "--");
       document.getElementById("roSleepSub").textContent = "连接中枢后显示睡眠分期";
-      document.getElementById("roHealth").textContent = "--";
+      setRollMetric("roHealth", "--");
       document.getElementById("roHealthSub").textContent = "连接中枢后显示手环体征";
       return;
     }
@@ -562,10 +578,10 @@
     const effectivePcMs = Math.max(pcMs, t.pc_active_ms || 0);
     const unionMs = Math.max(t.combined_screen_union_ms || 0, effectivePcMs);
 
-    document.getElementById("roScreenUnion").textContent = fmtDurMs(unionMs);
+    setRollMetric("roScreenUnion", fmtDurMs(unionMs));
     document.getElementById("roScreenSub").textContent = `手机 ${fmtDurMs(t.phone_active_ms)} · 电脑 ${fmtDurMs(effectivePcMs)}`;
 
-    document.getElementById("roSpatial").textContent = `${((t.trip_distance_m || 0) / 1000).toFixed(2)} km`;
+    setRollMetric("roSpatial", `${((t.trip_distance_m || 0) / 1000).toFixed(2)} km`);
     document.getElementById("roSpatialSub").textContent = `${t.stays_count || 0} 处停留 · ${t.valid_location_points || 0} 个定位点`;
 
     const sleeps = rd.sleep || [];
@@ -573,15 +589,15 @@
     const mainSleep = sleeps.find((s) => !s.is_nap) || sleeps[0];
     if (totalSleepMin > 0 && mainSleep) {
       const napMin = sleeps.filter((s) => s.is_nap).reduce((a, s) => a + (s.total_min || 0), 0);
-      document.getElementById("roSleep").textContent = fmtDurMs(totalSleepMin * 60000);
+      setRollMetric("roSleep", fmtDurMs(totalSleepMin * 60000));
       document.getElementById("roSleepSub").textContent =
         `深 ${mainSleep.deep_min || 0}m · 浅 ${mainSleep.light_min || 0}m · REM ${mainSleep.rem_min || 0}m${napMin ? ` · 憩 ${napMin}m` : ""}`;
     } else {
-      document.getElementById("roSleep").textContent = "暂无记录";
+      setRollMetric("roSleep", "暂无记录");
       document.getElementById("roSleepSub").textContent = "当日无睡眠分期数据";
     }
 
-    document.getElementById("roHealth").textContent = hs.steps != null ? `${hs.steps.toLocaleString()} 步` : "-- 步";
+    setRollMetric("roHealth", hs.steps != null ? `${hs.steps.toLocaleString()} 步` : "-- 步");
     document.getElementById("roHealthSub").textContent =
       `心率 ${hs.hr_latest ?? hs.hr_avg ?? "--"} · 压力 ${hs.stress_latest ?? hs.stress_avg ?? "--"} · 血氧 ${hs.spo2_latest ?? hs.spo2_avg ?? "--"}%`;
   }
@@ -704,7 +720,24 @@
       return `<div class="t-row"><div class="t-label">${tr.label}</div><div class="t-lane">${blocks}</div></div>`;
     }).join("");
 
-    // Render axis ticks
+    // Render precision vernier ticks + axis labels
+    const axisEl = document.getElementById("scrubberAxis");
+    let vernierEl = document.getElementById("scrubberVernier");
+    if (!vernierEl && axisEl) {
+      vernierEl = document.createElement("div");
+      vernierEl.id = "scrubberVernier";
+      vernierEl.className = "scrubber-vernier";
+      axisEl.parentNode.insertBefore(vernierEl, axisEl);
+    }
+    if (vernierEl) {
+      const spanHrs = hEnd - hStart;
+      const vTicks = [];
+      const subSteps = spanHrs * 2;
+      for (let i = 0; i <= subSteps; i++) {
+        vTicks.push(`<i class="${i % 2 === 0 ? "is-hr" : ""}"></i>`);
+      }
+      vernierEl.innerHTML = vTicks.join("");
+    }
     const ticks = [];
     const step = (hEnd - hStart) <= 8 ? 1 : 4;
     for (let h = hStart; h <= hEnd; h += step) {
@@ -722,25 +755,43 @@
     const laser = document.getElementById("scrubberLaser");
     const hud = document.getElementById("scrubberHud");
     const LABEL_OFFSET = 80;
+    const laserSp = window.DawnUI ? new window.DawnUI.Spring(LABEL_OFFSET, 0.14, 0.88) : null;
+    let activeHover = false;
 
     stage.addEventListener("mousemove", (e) => {
       const rect = stage.getBoundingClientRect();
       const laneW = rect.width - LABEL_OFFSET;
       const relX = e.clientX - rect.left - LABEL_OFFSET;
       if (relX < 0 || relX > laneW || laneW <= 10) {
+        activeHover = false;
         laser.hidden = true;
         hud.hidden = true;
         return;
       }
       const ratio = relX / laneW;
       const hoverMs = scrubberModel.wStart + ratio * scrubberModel.wSpan;
+      const pxLeft = LABEL_OFFSET + relX;
 
+      if (!activeHover && laserSp) laserSp.jump(pxLeft);
+      activeHover = true;
       laser.hidden = false;
       hud.hidden = false;
-      const pxLeft = LABEL_OFFSET + relX;
-      laser.style.left = `${pxLeft}px`;
-      const clampedHudX = Math.max(150, Math.min(rect.width - 150, pxLeft));
-      hud.style.left = `${clampedHudX}px`;
+
+      if (laserSp && window.DawnUI) {
+        laserSp.to(pxLeft);
+        window.DawnUI.addFrameTask((dt) => {
+          if (!activeHover) return false;
+          const x = laserSp.step(dt);
+          laser.style.left = `${x.toFixed(2)}px`;
+          const clampedHudX = Math.max(150, Math.min(rect.width - 150, x));
+          hud.style.left = `${clampedHudX.toFixed(2)}px`;
+          return !laserSp.rest;
+        });
+      } else {
+        laser.style.left = `${pxLeft}px`;
+        const clampedHudX = Math.max(150, Math.min(rect.width - 150, pxLeft));
+        hud.style.left = `${clampedHudX}px`;
+      }
 
       const lines = [];
       scrubberModel.tracks.forEach((tr) => {
@@ -772,6 +823,7 @@
     });
 
     stage.addEventListener("mouseleave", () => {
+      activeHover = false;
       laser.hidden = true;
       hud.hidden = true;
     });
@@ -1314,17 +1366,37 @@
     });
   }
 
+  let stayEditOrigText = "";
   function openStayEditor(idx, prefillName) {
     const seg = ((state.remoteDay && state.remoteDay.spatial_segments) || [])[idx];
     if (!seg) return;
     state.editingStayIdx = idx;
     const drawer = document.getElementById("stayEditDrawer");
     drawer.hidden = false;
-    document.getElementById("stayEditHeader").textContent = `校准 ${fmtHm(seg.start_ms)}–${fmtHm(seg.end_ms)} 停留点`;
+    document.getElementById("stayEditHeader").textContent = `校准 ${fmtHm(seg.start_ms)}–${fmtHm(seg.end_ms)} 停留点 (Esc 逐字倒带撤回)`;
     const inp = document.getElementById("stayEditInput");
-    inp.value = prefillName || seg.place_name || "";
+    stayEditOrigText = seg.place_name || "";
+    inp.value = prefillName || stayEditOrigText;
     inp.focus();
   }
+
+  document.getElementById("stayEditInput")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      document.getElementById("btnSaveStayEdit")?.click();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      const inp = document.getElementById("stayEditInput");
+      if (window.DawnUI) {
+        window.DawnUI.rewindInputTo(inp, stayEditOrigText, () => {
+          document.getElementById("stayEditDrawer").hidden = true;
+          toast("↺ 已撤回地点修改");
+        });
+      } else {
+        document.getElementById("stayEditDrawer").hidden = true;
+      }
+    }
+  });
 
   document.getElementById("btnCancelStayEdit").addEventListener("click", () => {
     document.getElementById("stayEditDrawer").hidden = true;
@@ -1635,33 +1707,33 @@
 
   function renderBlacklistChips() {
     const c = state.localCfg || {};
-    const exes = c.blacklist_exes || [];
-    const kws = c.blacklist_keywords || [];
+    const exes = (c.blacklist_exes || []).slice();
+    const kws = (c.blacklist_keywords || []).slice();
 
     const exeBox = document.getElementById("blacklistExeChips");
-    exeBox.innerHTML = exes.map((x, idx) =>
-      `<span class="tag-chip">${esc(x)} <button data-del-exe="${idx}" title="移除">×</button></span>`
-    ).join("") || `<span class="help-copy" style="margin:0">暂未添加自定义黑名单软件</span>`;
-
     const kwBox = document.getElementById("blacklistKwChips");
-    kwBox.innerHTML = kws.map((x, idx) =>
-      `<span class="tag-chip">${esc(x)} <button data-del-kw="${idx}" title="移除">×</button></span>`
-    ).join("") || `<span class="help-copy" style="margin:0">默认已保护：无痕 / InPrivate / 1Password / Bitwarden / KeePass</span>`;
 
-    exeBox.querySelectorAll("[data-del-exe]").forEach((b) => {
-      b.addEventListener("click", async () => {
-        exes.splice(Number(b.dataset.delExe), 1);
-        await jpost("/api/local/config", { blacklist_exes: exes });
-        renderBlacklistChips();
-      });
-    });
-    kwBox.querySelectorAll("[data-del-kw]").forEach((b) => {
-      b.addEventListener("click", async () => {
-        kws.splice(Number(b.dataset.delKw), 1);
-        await jpost("/api/local/config", { blacklist_keywords: kws });
-        renderBlacklistChips();
-      });
-    });
+    if (window.DawnUI) {
+      window.DawnUI.renderDismissChips(
+        exeBox,
+        exes,
+        async (nextList) => {
+          if (state.localCfg) state.localCfg.blacklist_exes = nextList;
+          await jpost("/api/local/config", { blacklist_exes: nextList });
+        },
+        "暂未添加自定义黑名单软件"
+      );
+      window.DawnUI.renderDismissChips(
+        kwBox,
+        kws,
+        async (nextList) => {
+          if (state.localCfg) state.localCfg.blacklist_keywords = nextList;
+          await jpost("/api/local/config", { blacklist_keywords: nextList });
+        },
+        "默认已保护：无痕 / InPrivate / 1Password / Bitwarden / KeePass"
+      );
+      return;
+    }
   }
 
   document.getElementById("btnAddBlacklistExe").addEventListener("click", async () => {
@@ -1691,26 +1763,30 @@
     toast(`已添加脱敏词「${v}」`);
   });
 
-  document.querySelectorAll("[data-pause-min]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const m = Number(btn.dataset.pauseMin);
-      await jpost("/api/local/pause", { minutes: m });
-      toast(m > 0 ? `已暂停采集 ${m} 分钟` : "已立即恢复屏幕专注采集");
-      tickLiveState();
+  // Mount DawnUI 07-04 Log Duration Slider & 07-30 Aircraft Flip-Up Guarded Eraser
+  if (window.DawnUI) {
+    window.DawnUI.createLogDurationSlider(document.getElementById("dawnPauseSliderMount"), {
+      onApplyPause: async (m) => {
+        await jpost("/api/local/pause", { minutes: m });
+        toast(`已按对数档位暂停采集 ${m >= 60 ? (m / 60).toFixed(m % 60 ? 1 : 0) + " 小时" : m + " 分钟"}`);
+        tickLiveState();
+      },
+      onResume: async () => {
+        await jpost("/api/local/pause", { minutes: 0 });
+        toast("已立即恢复屏幕专注采集");
+        tickLiveState();
+      },
     });
-  });
 
-  document.getElementById("btnErase15m").addEventListener("click", async () => {
-    const r = await jpost("/api/local/erase", { minutes: 15 });
-    toast(`已擦除最近 15 分钟记录 (${r.erased_local_sessions || 0} 段会话)`);
-    refreshAllData();
-  });
-
-  document.getElementById("btnErase60m").addEventListener("click", async () => {
-    const r = await jpost("/api/local/erase", { minutes: 60 });
-    toast(`已擦除最近 1 小时记录 (${r.erased_local_sessions || 0} 段会话)`);
-    refreshAllData();
-  });
+    window.DawnUI.createGuardedEraser(document.getElementById("dawnGuardedEraserMount"), {
+      onErase: async (mins) => {
+        const r = await jpost("/api/local/erase", { minutes: mins });
+        const spanLbl = mins >= 60 ? `${mins / 60} 小时` : `${mins} 分钟`;
+        toast(`已安全抹除近 ${spanLbl} 记录 (${r.erased_local_sessions || 0} 段会话)`);
+        refreshAllData();
+      },
+    });
+  }
 
   document.getElementById("btnSaveLocalCfg").addEventListener("click", async () => {
     const payload = {
@@ -1802,50 +1878,24 @@
   }
 
   function tickPomodoro() {
-    const badge = document.getElementById("pomoBadge");
-    const clock = document.getElementById("pomoClock");
-    const sub = document.getElementById("pomoSub");
-    const stopBtn = document.getElementById("btnPomoStop");
-    if (!clock) return;
-    if (state.pomoEndMs <= 0) {
-      return;
+    if (state.pomoWidget) {
+      state.pomoWidget.tick();
+      const badge = document.getElementById("pomoBadge");
+      if (badge) badge.textContent = state.pomoWidget.isRunning() ? "冲刺中" : "待命";
     }
-    const rem = state.pomoEndMs - Date.now();
-    if (rem <= 0) {
-      state.pomoEndMs = 0;
-      badge.textContent = "已完成";
-      clock.textContent = "00:00";
-      sub.textContent = "本轮专注冲刺圆满达成！";
-      stopBtn.hidden = true;
-      toast("恭喜完成一轮专注番茄冲刺！");
-      return;
-    }
-    const totalS = Math.ceil(rem / 1000);
-    const m = String(Math.floor(totalS / 60)).padStart(2, "0");
-    const s = String(totalS % 60).padStart(2, "0");
-    clock.textContent = `${m}:${s}`;
   }
 
-  document.querySelectorAll("[data-pomo]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const mins = Number(btn.dataset.pomo);
-      state.pomoTotalMs = mins * 60000;
-      state.pomoEndMs = Date.now() + state.pomoTotalMs;
-      document.getElementById("pomoBadge").textContent = "冲刺中";
-      document.getElementById("pomoSub").textContent = `${mins} 分钟深度心流计时中`;
-      document.getElementById("btnPomoStop").hidden = false;
-      tickPomodoro();
-      toast(`已开启 ${mins} 分钟深度专注冲刺`);
+  if (window.DawnUI) {
+    state.pomoWidget = window.DawnUI.createRadialPomodoro(document.getElementById("dawnPomoMount"), {
+      onStart: (mins) => {
+        document.getElementById("pomoBadge").textContent = "冲刺中";
+        toast(`已开启 ${mins} 分钟深度专注冲刺`);
+      },
+      onStop: () => {
+        document.getElementById("pomoBadge").textContent = "待命";
+      },
     });
-  });
-
-  document.getElementById("btnPomoStop").addEventListener("click", () => {
-    state.pomoEndMs = 0;
-    document.getElementById("pomoBadge").textContent = "待命";
-    document.getElementById("pomoClock").textContent = "25:00";
-    document.getElementById("pomoSub").textContent = "点击开启沉浸冲刺";
-    document.getElementById("btnPomoStop").hidden = true;
-  });
+  }
 
   // ── Ctrl+K Global Command Palette ────────────────────────────────────────
   function buildCommandItems(query) {
@@ -1857,10 +1907,10 @@
       { title: "前往：运动、睡眠分期与心率压力曲线", sub: "页面跳转", run: () => switchTab("health") },
       { title: "前往：记忆日志双栏 Markdown 工作台", sub: "页面跳转", run: () => switchTab("journal") },
       { title: "前往：本地缓存目录迁移、隐私黑名单与设置", sub: "设置管理", run: () => switchTab("settings") },
-      { title: "开启 25 分钟番茄专注冲刺", sub: "专注工具", run: () => document.querySelector('[data-pomo="25"]')?.click() },
+      { title: "开启 25 分钟番茄专注冲刺", sub: "专注工具", run: () => document.querySelector('[data-pm="25"]')?.click() },
       { title: "切换 暗曜流光 / 极简昼白 主题", sub: "外观切换", run: () => document.getElementById("btnToggleTheme")?.click() },
       { title: "立即同步本机队列并触发服务器 AI 精算", sub: "数据同步", run: () => document.getElementById("btnSyncAll")?.click() },
-      { title: "隐私后悔药：抹除最近 15 分钟本机焦点记录", sub: "隐私保护", run: () => document.getElementById("btnErase15m")?.click() },
+      { title: "隐私后悔药：前往掀开保险盖回溯擦除记录", sub: "隐私保护", run: () => switchTab("settings") },
       { title: "清理本地软件图标缓存并压缩数据库", sub: "空间释放", run: () => document.getElementById("btnCleanCache")?.click() },
       { title: "回到今天视图", sub: "日期切换", run: () => document.getElementById("btnToday")?.click() },
       { title: "查看昨天记录", sub: "日期切换", run: () => shiftDate(-1) },
@@ -2008,6 +2058,11 @@
   });
 
   // ── Boot Sequence ────────────────────────────────────────────────────────
+  if (window.DawnUI) {
+    window.DawnUI.enhanceSegGroups();
+    window.DawnUI.initShortcutReveal();
+    requestAnimationFrame(() => updateRailPill(0, 0));
+  }
   tickLiveState();
   refreshAllData();
   setInterval(tickLiveState, 1500);
