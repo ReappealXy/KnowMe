@@ -1,0 +1,4 @@
+-keep class com.amap.api.location.** { *; }
+-keep class com.autonavi.** { *; }
+-dontwarn com.amap.api.**
+-dontwarn com.loc.**

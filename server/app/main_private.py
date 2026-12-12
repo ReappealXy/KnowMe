@@ -1,0 +1,363 @@
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional
+from xml.sax.saxutils import escape
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .amap_client import AmapClient
+from .config import Settings
+from .coords import gcj02_to_wgs84
+from .db import KnowMeDB
+from .journal import merge_journal_markdown, render_knowme_auto_block, write_journal_file_safely
+from .legacy_import import sync_legacy_lifelog_once
+from .llm_client import LLMClient
+from .mihealth_bridge import MiHealthBrowserAuth, sync_mihealth_to_knowme
+from .schemas import PlaceLabelCreate, StayOverrideCreate
+from .spatial import compute_day_spatial_segments
+from .worker import BackgroundWorker
+
+
+class LLMConfigUpdate(BaseModel):
+    base_url: str
+    model: str
+    enabled: bool = True
+    api_key: Optional[str] = None
+
+
+class BrowserStartReq(BaseModel):
+    phone: str = ""
+    mode: Literal["qrcode", "sms"] = "qrcode"
+
+
+class BrowserClickReq(BaseModel):
+    x: float
+    y: float
+
+
+class BrowserTypeReq(BaseModel):
+    text: str
+    press_enter: bool = False
+
+
+def _extract_private_token(request: Request) -> str:
+    auth = request.headers.get("Authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    hdr = request.headers.get("X-Token", "").strip()
+    if hdr:
+        return hdr
+    ck = request.cookies.get("knowme_priv_tok", "").strip()
+    if ck:
+        return ck
+    return request.query_params.get("token", "").strip()
+
+
+def create_private_app(
+    settings: Optional[Settings] = None,
+    db: Optional[KnowMeDB] = None,
+    start_worker: bool = True,
+) -> FastAPI:
+    """Create the private query, dashboard, management & AMap proxy service (:8091)."""
+    cfg = settings or Settings.from_env()
+    store = db or KnowMeDB(cfg.db_path, report_tz=cfg.report_tz)
+    amap = AmapClient(cfg.amap_web_service_key)
+    llm = LLMClient(store)
+    mi_browser = MiHealthBrowserAuth(store)
+    worker = BackgroundWorker(cfg, store, amap, llm)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if start_worker:
+            worker.start()
+        try:
+            yield
+        finally:
+            mi_browser.close()
+            if start_worker:
+                worker.stop()
+
+    app = FastAPI(title="KnowMe Private Core", lifespan=lifespan)
+
+    def require_private_auth(request: Request) -> None:
+        tok = _extract_private_token(request)
+        if not cfg.verify_private_token(tok):
+            raise HTTPException(status_code=401, detail="Private authentication required")
+
+    @app.get("/api/v1/ui_config", dependencies=[Depends(require_private_auth)])
+    def get_ui_config(request: Request, response: Response) -> Dict[str, Any]:
+        tok = _extract_private_token(request)
+        if tok:
+            response.set_cookie("knowme_priv_tok", tok, httponly=True, samesite="lax", max_age=30 * 86400)
+        return {
+            "ok": True,
+            "amap_js_key": cfg.amap_js_key,
+            "has_amap_js": bool(cfg.amap_js_key and cfg.amap_js_secret),
+            "mihealth": mi_browser.is_configured(),
+            "llm": llm.get_public_config(),
+        }
+
+    @app.get("/api/v1/status", dependencies=[Depends(require_private_auth)])
+    def get_status() -> Dict[str, Any]:
+        summary = store.get_status_summary()
+        summary["amap_configured"] = {
+            "web_service": bool(cfg.amap_web_service_key),
+            "js_api": bool(cfg.amap_js_key and cfg.amap_js_secret),
+        }
+        summary["mihealth"] = mi_browser.is_configured()
+        summary["llm"] = llm.get_public_config()
+        return summary
+
+    @app.get("/api/v1/day/{local_date}", dependencies=[Depends(require_private_auth)])
+    def get_day(local_date: str) -> Dict[str, Any]:
+        try:
+            datetime.strptime(local_date, "%Y-%m-%d")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Date must be YYYY-MM-DD") from exc
+
+        view = store.get_day_view(local_date)
+        if not view["revision"]["up_to_date"]:
+            compute_day_spatial_segments(
+                store,
+                local_date,
+                amap=amap,
+                llm=llm,
+                enable_regeo=cfg.amap_enable_regeo,
+                enable_grasproad=cfg.amap_enable_grasproad,
+            )
+            view = store.get_day_view(local_date)
+        return view
+
+    @app.get("/api/v1/track/{local_date}", dependencies=[Depends(require_private_auth)])
+    def get_track(
+        local_date: str,
+        view: Literal["matched", "observed"] = Query(default="matched"),
+        fmt: Literal["geojson", "gpx"] = Query(default="geojson"),
+        coord: Literal["wgs84", "gcj02"] = Query(default="wgs84"),
+    ) -> Response:
+        day_data = get_day(local_date)
+        features: List[Dict[str, Any]] = []
+        gpx_segments: List[List[tuple[float, float]]] = []
+
+        def _conv(lon: float, lat: float) -> List[float]:
+            if coord == "wgs84":
+                wlon, wlat = gcj02_to_wgs84(lon, lat)
+                return [round(wlon, 6), round(wlat, 6)]
+            return [round(lon, 6), round(lat, 6)]
+
+        for seg in day_data["spatial_segments"]:
+            st = seg["seg_type"]
+            if st in ("stay", "brief_stop") and seg.get("center_lon") is not None:
+                pt = _conv(float(seg["center_lon"]), float(seg["center_lat"]))
+                features.append(
+                    {
+                        "type": "Feature",
+                        "geometry": {"type": "Point", "coordinates": pt},
+                        "properties": {
+                            "seg_type": st,
+                            "place_name": seg.get("place_name"),
+                            "name_source": seg.get("name_source"),
+                            "start_ms": seg["start_ms"],
+                            "end_ms": seg["end_ms"],
+                            "duration_s": seg["duration_s"],
+                        },
+                    }
+                )
+            elif st == "trip":
+                path_src = (
+                    seg.get("matched_path")
+                    if (view == "matched" and seg.get("matched_path"))
+                    else seg.get("raw_path")
+                )
+                if path_src and len(path_src) >= 2:
+                    coords = [_conv(float(c[0]), float(c[1])) for c in path_src]
+                    features.append(
+                        {
+                            "type": "Feature",
+                            "geometry": {"type": "LineString", "coordinates": coords},
+                            "properties": {
+                                "seg_type": "trip",
+                                "mode_guess": seg.get("mode_guess"),
+                                "distance_m": seg.get("distance_m"),
+                                "road_matched": bool(view == "matched" and seg.get("matched_path")),
+                                "start_ms": seg["start_ms"],
+                                "end_ms": seg["end_ms"],
+                                "duration_s": seg["duration_s"],
+                            },
+                        }
+                    )
+                    gpx_pts = [gcj02_to_wgs84(float(c[0]), float(c[1])) for c in path_src]
+                    gpx_segments.append([(lat, lon) for lon, lat in gpx_pts])
+
+        if fmt == "gpx":
+            lines = [
+                '<?xml version="1.0" encoding="UTF-8"?>',
+                '<gpx version="1.1" creator="KnowMe" xmlns="http://www.topografix.com/GPX/1/1">',
+                f"  <trk><name>{escape(local_date)}</name>",
+            ]
+            for trkseg in gpx_segments:
+                lines.append("    <trkseg>")
+                for lat, lon in trkseg:
+                    lines.append(f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}"></trkpt>')
+                lines.append("    </trkseg>")
+            lines.append("  </trk></gpx>")
+            return PlainTextResponse("\n".join(lines), media_type="application/gpx+xml")
+
+        return Response(
+            content=json.dumps(
+                {"type": "FeatureCollection", "coord_sys": coord, "features": features},
+                ensure_ascii=False,
+            ),
+            media_type="application/geo+json",
+        )
+
+    @app.get("/api/v1/places", dependencies=[Depends(require_private_auth)])
+    def list_places() -> Dict[str, Any]:
+        return {"ok": True, "places": store.list_place_labels()}
+
+    @app.post("/api/v1/places", dependencies=[Depends(require_private_auth)])
+    def create_place(body: PlaceLabelCreate) -> Dict[str, Any]:
+        pid = store.add_place_label(body)
+        return {"ok": True, "place_id": pid}
+
+    @app.post("/api/v1/overrides", dependencies=[Depends(require_private_auth)])
+    def create_override(body: StayOverrideCreate) -> Dict[str, Any]:
+        oid = store.add_stay_override(body)
+        return {"ok": True, "override_id": oid}
+
+    @app.post("/api/v1/recompute/{local_date}", dependencies=[Depends(require_private_auth)])
+    def manual_recompute(local_date: str) -> Dict[str, Any]:
+        published = compute_day_spatial_segments(
+            store,
+            local_date,
+            amap=amap,
+            llm=llm,
+            enable_regeo=cfg.amap_enable_regeo,
+            enable_grasproad=cfg.amap_enable_grasproad,
+        )
+        return {"ok": True, "published": published, "day": store.get_day_view(local_date)}
+
+    @app.post("/api/v1/legacy/sync", dependencies=[Depends(require_private_auth)])
+    def manual_legacy_sync() -> Dict[str, Any]:
+        if not cfg.legacy_lifelog_db:
+            return {"ok": False, "reason": "LEGACY_LIFELOG_DB not configured"}
+        return sync_legacy_lifelog_once(store, cfg.legacy_lifelog_db)
+
+    @app.get("/api/v1/journal/{local_date}", dependencies=[Depends(require_private_auth)])
+    def get_day_journal(
+        local_date: str,
+        fmt: Literal["json", "md"] = Query(default="json"),
+    ) -> Response:
+        day_data = get_day(local_date)
+        saved_path = write_journal_file_safely(
+            cfg.data_dir / "journals", local_date, day_data, tz_name=cfg.report_tz
+        )
+        md_text = saved_path.read_text(encoding="utf-8")
+        if fmt == "md":
+            return PlainTextResponse(
+                md_text,
+                media_type="text/markdown; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{local_date}.md"'},
+            )
+        return Response(
+            content=json.dumps(
+                {
+                    "ok": True,
+                    "date": local_date,
+                    "auto_block": render_knowme_auto_block(day_data, tz_name=cfg.report_tz),
+                    "markdown": md_text,
+                },
+                ensure_ascii=False,
+            ),
+            media_type="application/json",
+        )
+
+    # ---- LLM Dynamic Settings Endpoints ----
+    @app.get("/api/v1/llm/config", dependencies=[Depends(require_private_auth)])
+    def get_llm_cfg() -> Dict[str, Any]:
+        return {"ok": True, "config": llm.get_public_config()}
+
+    @app.post("/api/v1/llm/config", dependencies=[Depends(require_private_auth)])
+    def update_llm_cfg(body: LLMConfigUpdate) -> Dict[str, Any]:
+        updated = llm.save_config(body.base_url, body.model, body.enabled, body.api_key)
+        return {"ok": True, "config": updated}
+
+    @app.post("/api/v1/llm/test", dependencies=[Depends(require_private_auth)])
+    def test_llm_cfg() -> Dict[str, Any]:
+        return llm.test_connection()
+
+    # ---- Xiaomi Health Real-Browser Interactive Login & Sync Endpoints ----
+    @app.get("/api/v1/mihealth/status", dependencies=[Depends(require_private_auth)])
+    def mihealth_status() -> Dict[str, Any]:
+        return {"ok": True, **mi_browser.is_configured()}
+
+    @app.post("/api/v1/mihealth/browser/start", dependencies=[Depends(require_private_auth)])
+    def mihealth_browser_start(body: BrowserStartReq) -> Dict[str, Any]:
+        return mi_browser.start_browser(body.phone, body.mode)
+
+    @app.post("/api/v1/mihealth/browser/click", dependencies=[Depends(require_private_auth)])
+    def mihealth_browser_click(body: BrowserClickReq) -> Dict[str, Any]:
+        return mi_browser.click(body.x, body.y)
+
+    @app.post("/api/v1/mihealth/browser/type", dependencies=[Depends(require_private_auth)])
+    def mihealth_browser_type(body: BrowserTypeReq) -> Dict[str, Any]:
+        return mi_browser.type_text(body.text, body.press_enter)
+
+    @app.get("/api/v1/mihealth/browser/view", dependencies=[Depends(require_private_auth)])
+    def mihealth_browser_view() -> Dict[str, Any]:
+        return mi_browser.refresh_view()
+
+    @app.post("/api/v1/mihealth/sync", dependencies=[Depends(require_private_auth)])
+    def mihealth_manual_sync(days: int = Query(default=30, ge=1, le=365)) -> Dict[str, Any]:
+        return sync_mihealth_to_knowme(store, cfg.data_dir / "mihealth_cache.db", lookback_days=days)
+
+    @app.api_route(
+        "/_AMapService/{rest_of_path:path}",
+        methods=["GET", "POST"],
+        dependencies=[Depends(require_private_auth)],
+    )
+    async def amap_js_security_proxy(rest_of_path: str, request: Request) -> Response:
+        """Official AMap JS API 2.0 serviceHost proxy attaching jscode server-side."""
+        if not cfg.amap_js_secret:
+            raise HTTPException(status_code=503, detail="AMAP_JS_SECRET not configured")
+        params = dict(request.query_params)
+        params.pop("token", None)
+        params["jscode"] = cfg.amap_js_secret
+        target_url = f"https://restapi.amap.com/{rest_of_path.lstrip('/')}"
+        async with httpx.AsyncClient(trust_env=False, timeout=10.0) as cli:
+            if request.method == "GET":
+                upstream = await cli.get(target_url, params=params)
+            else:
+                body = await request.body()
+                upstream = await cli.post(
+                    target_url,
+                    params=params,
+                    content=body,
+                    headers={"Content-Type": request.headers.get("Content-Type", "application/json")},
+                )
+        return Response(
+            content=upstream.content,
+            status_code=upstream.status_code,
+            media_type=upstream.headers.get("content-type", "application/json"),
+        )
+
+    web_dir = Path(__file__).resolve().parents[2] / "web"
+    if web_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=str(web_dir)), name="static")
+
+    @app.get("/")
+    def root_page() -> Response:
+        index_html = web_dir / "index.html"
+        if index_html.is_file():
+            return FileResponse(str(index_html))
+        return HTMLResponse("<h3>KnowMe Core (:8091)</h3>")
+
+    return app

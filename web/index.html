@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KnowMe 知我 · 个人全维度数字记忆</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo-dot"></span>
+      <div>
+        <h1>KnowMe 知我</h1>
+        <p class="subtitle">全天候个人轨迹 · 屏幕时间 · 运动与睡眠私有中枢</p>
+      </div>
+    </div>
+
+    <div class="date-controls">
+      <button id="btnPrevDay" class="btn-ghost" title="前一天">◀</button>
+      <input type="date" id="datePicker" />
+      <button id="btnNextDay" class="btn-ghost" title="后一天">▶</button>
+      <button id="btnToday" class="btn-ghost">今天</button>
+      <button id="btnRecompute" class="btn-primary">🔄 AI 精算今日</button>
+      <button id="btnExportMd" class="btn-ghost">📝 导出今日日志</button>
+    </div>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="overview">今日全景</button>
+      <button class="tab" data-tab="map">足迹地图</button>
+      <button class="tab" data-tab="settings" id="tabBtnSettings">连接与 AI 设置</button>
+    </nav>
+  </header>
+
+  <div id="miBanner" class="alert-banner hidden">
+    <span>⌚ 小米运动健康尚未完成首次短信验证绑定，绑定后自动同步手环运动记录、睡眠分期与心率压力</span>
+    <button id="btnJumpMiBind" class="btn-accent">立即去点验证码绑定 →</button>
+  </div>
+
+  <main class="container">
+    <!-- TAB 1: OVERVIEW -->
+    <section id="tab-overview" class="tab-pane active">
+      <div class="status-strip" id="sourceStatusStrip">正在读取各端同步状态…</div>
+
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <div class="metric-label">有效出行里程 / 停留</div>
+          <div class="metric-val" id="mDistance">-- km</div>
+          <div class="metric-sub" id="mStays">-- 处停留 · -- 个有效点</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">数字屏幕活跃 (跨端并集)</div>
+          <div class="metric-val" id="mScreenUnion">--</div>
+          <div class="metric-sub" id="mScreenSplit">手机 -- · 电脑 --</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">昨晚睡眠与分期</div>
+          <div class="metric-val" id="mSleepTotal">--</div>
+          <div class="metric-sub" id="mSleepStages">深睡 -- · 浅睡 -- · REM --</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">运动与生理状态</div>
+          <div class="metric-val" id="mStepsWorkouts">--</div>
+          <div class="metric-sub" id="mHeartStress">心率 -- · 压力 -- · 血氧 --</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>一天的形状 (00:00 – 24:00 多轨对齐时间轴)</h2>
+          <span class="legend">
+            <i style="background:#6366f1"></i>睡眠
+            <i style="background:#10b981"></i>停留
+            <i style="background:#0ea5e9"></i>移动行程
+            <i style="background:#f59e0b"></i>手机使用
+            <i style="background:#8b5cf6"></i>电脑专注
+            <i style="background:#ef4444"></i>专项运动
+          </span>
+        </div>
+        <div id="timelineTracks" class="timeline-box"></div>
+        <div class="timeline-hours">
+          <span>00:00</span><span>04:00</span><span>08:00</span><span>12:00</span><span>16:00</span><span>20:00</span><span>24:00</span>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="card">
+          <div class="card-header">
+            <h2>空间行程与停留地点明细</h2>
+            <span class="hint">点击候选芯片或“改名”可一键设为常去地点</span>
+          </div>
+          <div id="spatialList" class="list-stack"></div>
+        </div>
+
+        <div class="stack-col">
+          <div class="card">
+            <div class="card-header">
+              <h2>手机与电脑应用时长排行</h2>
+            </div>
+            <div id="appUsageList" class="list-stack"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>专项运动与睡眠记录</h2>
+            </div>
+            <div id="workoutSleepList" class="list-stack"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: MAP -->
+    <section id="tab-map" class="tab-pane">
+      <div class="card">
+        <div class="card-header">
+          <h2>全天高德矢量交互足迹地图</h2>
+          <div class="btn-group">
+            <button id="btnMapMatched" class="btn-primary">道路纠偏贴路视图</button>
+            <button id="btnMapObserved" class="btn-ghost">原始观测点视图</button>
+            <button id="btnExportGpx" class="btn-ghost">导出 GPX</button>
+          </div>
+        </div>
+        <div id="amapContainer" class="map-box">正在加载高德地图组件…</div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SETTINGS (MIHEALTH LIVE BROWSER + LLM CONFIG) -->
+    <section id="tab-settings" class="tab-pane">
+      <div class="two-col">
+        <!-- Xiaomi Health Live Interactive Browser Card -->
+        <div class="card">
+          <div class="card-header">
+            <h2>⌚ 小米运动健康 · 扫码 / 短信一键绑定</h2>
+            <span id="miAuthBadge" class="badge">检测中</span>
+          </div>
+          <p class="help-text">
+            推荐直接点<b>「📱 生成小米扫码二维码」</b>，用你的小米手机（<b>设置 → 小米账号 → 右上角扫码</b>）扫一下点确认，2 秒免输验证码自动绑定并拉取近 30 天运动与睡眠！也可切换短信验证码登录。
+          </p>
+
+          <div class="form-row">
+            <button id="btnMiStartQr" class="btn-primary">📱 生成小米扫码二维码 (推荐)</button>
+            <button id="btnMiStartBrowser" class="btn-ghost">✉️ 切换短信验证码登录</button>
+            <button id="btnMiSyncNow" class="btn-ghost">🔄 手动同步数据</button>
+          </div>
+          <div class="form-row" style="margin-top:8px">
+            <input type="text" id="miPhoneInput" placeholder="若用短信登录请输入手机号（扫码模式无需填写）" value="" />
+          </div>
+
+          <div id="miBrowserWrap" class="browser-stage hidden">
+            <div class="form-row" style="margin-bottom:10px">
+              <input type="text" id="miCodeInput" placeholder="收到短信后在此输入 6 位验证码 (或滑块后输入)" />
+              <button id="btnMiSendText" class="btn-accent">② 填入验证码到页面</button>
+              <button id="btnMiRefreshView" class="btn-ghost">刷新画面</button>
+            </div>
+            <div class="browser-hint">👇 下方是实时网页画面，<b>可直接用鼠标点击画面里的勾选框、「获取验证码」和「登录」按钮</b>：</div>
+            <img id="miBrowserImg" alt="Xiaomi Official Login Viewport" />
+          </div>
+          <div id="miStatusMsg" class="status-note"></div>
+        </div>
+
+        <!-- DeepSeek / OpenAI Compatible LLM Config Card -->
+        <div class="card">
+          <div class="card-header">
+            <h2>🧠 大模型常识认店与复盘设置</h2>
+            <span id="llmBadge" class="badge">已配置</span>
+          </div>
+          <p class="help-text">
+            结合停留时长、是否充电、期间打开的手机 App（如“中国移动”）及高德候选门店，自动排除底商裁缝铺/ATM 干扰，精准判定真实访问地点。修改后全局立即生效。
+          </p>
+
+          <label class="field-label">
+            <input type="checkbox" id="llmEnabled" checked /> 启用 AI 多模态地点常识裁判
+          </label>
+
+          <label class="field-label">API Base URL (OpenAI 兼容接口)</label>
+          <input type="text" id="llmBaseUrl" placeholder="https://api.deepseek.com/v1" />
+
+          <label class="field-label">模型名称 (Model)</label>
+          <input type="text" id="llmModel" placeholder="deepseek-chat" />
+
+          <label class="field-label">API Key (<span id="llmKeyMasked">留空保持现有密钥不变</span>)</label>
+          <input type="password" id="llmApiKey" placeholder="sk-... (留空则沿用已保存的密钥)" />
+
+          <div class="form-row" style="margin-top:14px">
+            <button id="btnSaveLlm" class="btn-primary">保存模型设置</button>
+            <button id="btnTestLlm" class="btn-ghost">⚡ 测试模型连通与延迟</button>
+          </div>
+          <div id="llmTestResult" class="status-note"></div>
+
+          <hr class="sep" />
+          <h3>已保存的私人常去地点围栏</h3>
+          <div id="savedPlacesList" class="list-stack"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+[Unit]
+Description=KnowMe Public Write-Only Ingress (:8090)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/rexy/knowme
+EnvironmentFile=/home/rexy/knowme/.env
+ExecStart=/home/rexy/knowme/.venv/bin/uvicorn server.app.main_write:app --host 127.0.0.1 --port 8090 --workers 1
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

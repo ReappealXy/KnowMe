@@ -1,0 +1,15 @@
+[Unit]
+Description=KnowMe Private Core, Worker & Dashboard (:8091)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/rexy/knowme
+EnvironmentFile=/home/rexy/knowme/.env
+ExecStart=/home/rexy/knowme/.venv/bin/uvicorn server.app.main_private:create_private_app --factory --host 0.0.0.0 --port 8091 --workers 1
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
