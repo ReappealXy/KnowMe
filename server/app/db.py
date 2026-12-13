@@ -1389,7 +1389,7 @@ class KnowMeDB:
                     "duration_ms": int(u["duration_ms"]),
                 }
                 for u in usage_rows
-                if u["device_kind"] == "phone"
+                if u["device_kind"] == "phone" and u["app_id"] not in ignored_phone_pkgs
             ]
             pc_timeline = [
                 {

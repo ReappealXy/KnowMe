@@ -85,7 +85,21 @@
         <span>今日高频软件</span>
         <button id="btnHudDeepScreen" class="link-btn">查看窗口明细</button>
       </div>
-      <div id="hudTopApps" class="hud-bars"></div>
+      <div id="hudTopApps" class="hud-bars">
+        <div id="hudNoApps" class="hud-caption" hidden>今日刚开始统计，切换窗口后自动展示排行</div>
+        <template id="hudRankTemplate">
+          <div class="hud-bar-item" hidden>
+            <img alt="" class="app-ico-sm" />
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;justify-content:space-between;margin-bottom:3px">
+                <span class="hud-bar-name"></span>
+                <span class="app-dur"></span>
+              </div>
+              <div class="bar-track"><div class="bar-fill"></div></div>
+            </div>
+          </div>
+        </template>
+      </div>
     </section>
 
     <footer class="hud-actions">

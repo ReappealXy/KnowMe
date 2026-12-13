@@ -70,7 +70,7 @@ from knowme_tray import (
 )
 from win_icons import get_app_icon_png, register_exe_path
 
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 MAIN_WIN_TITLE = "KnowMe"
 HUD_WIN_TITLE = "KnowMe Quick HUD"
 LOCAL_BRIDGE_PORT = 18910
@@ -531,14 +531,19 @@ WM_MOUSEMOVE = 0x0200
 WM_LBUTTONUP = 0x0202
 WM_LBUTTONDBLCLK = 0x0203
 WM_RBUTTONUP = 0x0205
+WM_CONTEXTMENU = 0x007B
 WM_NCLBUTTONDOWN = 0x00A1
 
 NIM_ADD = 0x00000000
 NIM_MODIFY = 0x00000001
 NIM_DELETE = 0x00000002
+NIM_SETVERSION = 0x00000004
+NOTIFYICON_VERSION_4 = 4
 NIF_MESSAGE = 0x00000001
 NIF_ICON = 0x00000002
-NIF_TIP = 0x00000004
+WS_EX_NOACTIVATE = 0x08000000
+SWP_NOACTIVATE = 0x0010
+SWP_SHOWWINDOW = 0x0040
 
 TPM_LEFTALIGN = 0x0000
 TPM_BOTTOMALIGN = 0x0020
@@ -593,6 +598,8 @@ class NOTIFYICONDATAW(ctypes.Structure):
         ("uTimeoutOrVersion", wt.UINT),
         ("szInfoTitle", wt.WCHAR * 64),
         ("dwInfoFlags", wt.DWORD),
+        ("guidItem", wt.DWORD * 4),
+        ("hBalloonIcon", wt.HICON),
     ]
 
 
@@ -701,7 +708,15 @@ def _configure_gui_win32_types() -> None:
 _configure_gui_win32_types()
 
 
-def apply_win11_frameless_chrome(title: str, is_tool_window: bool = False) -> Optional[int]:
+def _apply_frame_theme(hwnd: int, theme: str) -> None:
+    try:
+        dark = ctypes.c_int(theme != "light")
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(hwnd), 20, ctypes.byref(dark), ctypes.sizeof(dark))
+    except (AttributeError, OSError):
+        pass
+
+
+def apply_win11_frameless_chrome(title: str, is_tool_window: bool = False, theme: str = "dark") -> Optional[int]:
     if os.name != "nt":
         return None
     u32 = _GUI_U32
@@ -712,18 +727,17 @@ def apply_win11_frameless_chrome(title: str, is_tool_window: bool = False) -> Op
         dwm = ctypes.windll.dwmapi
         # DWMWCP_ROUND = 2 (Windows 11 hardware rounded corners + shadow)
         corner_pref = ctypes.c_int(2)
-        dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner_pref), ctypes.sizeof(corner_pref))
-        dark_mode = ctypes.c_int(1)
-        dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode))
+        dwm.DwmSetWindowAttribute(wt.HWND(hwnd), 33, ctypes.byref(corner_pref), ctypes.sizeof(corner_pref))
     except Exception:
         pass
 
+    _apply_frame_theme(hwnd, theme)
     if is_tool_window:
         GWL_EXSTYLE = -20
         WS_EX_TOOLWINDOW = 0x00000080
         WS_EX_APPWINDOW = 0x00040000
         ex = u32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        u32.SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
+        u32.SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW)
     return int(hwnd)
 
 
@@ -758,6 +772,7 @@ class Win32TrayController:
         self._hicon_normal: int = 0
         self._hicon_paused: int = 0
         self._wndproc_ref: Optional[Any] = None
+        self._tray_v4 = False
 
     def _load_hicon(self, path: Path) -> int:
         u32 = _GUI_U32
@@ -780,9 +795,8 @@ class Win32TrayController:
         nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
         nid.hWnd = self.hwnd
         nid.uID = 1
-        nid.uFlags = NIF_ICON | NIF_TIP
+        nid.uFlags = NIF_ICON
         nid.hIcon = self._hicon_paused if self.is_paused_fn() else self._hicon_normal
-        nid.szTip = ""  # Empty szTip so hover displays our rich Mini HUD instead of a plain white text box
         ctypes.windll.shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
 
     def stop(self) -> None:
@@ -866,7 +880,7 @@ class Win32TrayController:
                 elif ev == WM_LBUTTONDBLCLK:
                     self.on_double_click()
                     return 0
-                elif ev == WM_RBUTTONUP:
+                elif ev == (WM_CONTEXTMENU if self._tray_v4 else WM_RBUTTONUP):
                     self._show_context_menu()
                     return 0
             elif msg == 0x0218 and wparam == 0x0004:  # WM_POWERBROADCAST / PBT_APMSUSPEND
@@ -897,11 +911,13 @@ class Win32TrayController:
         nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
         nid.hWnd = hwnd
         nid.uID = 1
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+        nid.uFlags = NIF_MESSAGE | NIF_ICON
         nid.uCallbackMessage = WM_TRAYICON
         nid.hIcon = self._hicon_paused if self.is_paused_fn() else self._hicon_normal
-        nid.szTip = ""
-        sh32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+        # Version 4 suppresses the system tooltip unless NIF_SHOWTIP is requested.
+        if sh32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)):
+            nid.uTimeoutOrVersion = NOTIFYICON_VERSION_4
+            self._tray_v4 = bool(sh32.Shell_NotifyIconW(NIM_SETVERSION, ctypes.byref(nid)))
 
         msg = wt.MSG()
         while u32.GetMessageW(ctypes.byref(msg), 0, 0, 0) != 0:
@@ -1014,7 +1030,8 @@ class KnowMeDesktopApp:
         self._drag_busy = False
         self._centered_once = False
         self._hud_visible = False
-        self._hud_opened_at = 0.0
+        self._hud_generation = 0
+        self._hud_lock = threading.RLock()
         self._hud_rect_phys: Tuple[int, int, int, int] = (0, 0, 0, 0)
         self._tray_hover_xy: Tuple[int, int] = (0, 0)
         self._last_tray_hover_s: float = 0.0
@@ -1375,12 +1392,12 @@ class KnowMeDesktopApp:
 
     def _ensure_hwnds(self) -> None:
         if not self.main_hwnd:
-            self.main_hwnd = apply_win11_frameless_chrome(MAIN_WIN_TITLE, is_tool_window=False)
+            self.main_hwnd = apply_win11_frameless_chrome(MAIN_WIN_TITLE, theme=self.cfg.get("theme", "dark"))
             if self.main_hwnd and not self._centered_once:
                 self._centered_once = True
                 self._center_and_clamp_main_window()
         if not self.hud_hwnd:
-            self.hud_hwnd = apply_win11_frameless_chrome(HUD_WIN_TITLE, is_tool_window=True)
+            self.hud_hwnd = apply_win11_frameless_chrome(HUD_WIN_TITLE, is_tool_window=True, theme=self.cfg.get("theme", "dark"))
 
     def _center_and_clamp_main_window(self) -> None:
         """Center main cockpit cleanly inside monitor work area above taskbar so bottom is never clipped."""
@@ -1743,47 +1760,49 @@ class KnowMeDesktopApp:
             self.main_win.restore()
 
     def hide_hud(self) -> None:
-        if self.hud_win and self._hud_visible:
-            self._hud_visible = False
-            if os.name == "nt" and self.hud_hwnd:
+        with self._hud_lock:
+            self._hud_generation += 1
+            self._hover_dwell_pending = False
+            if self._hud_visible and self.hud_hwnd:
                 _GUI_U32.ShowWindow(wt.HWND(self.hud_hwnd), 0)  # SW_HIDE
-            try:
-                self.hud_win.hide()
-            except Exception:
-                pass
+            self._hud_visible = False
 
     def on_tray_mouse_hover(self, cursor_x: int, cursor_y: int) -> None:
-        now = time.time()
-        self._tray_hover_xy = (cursor_x, cursor_y)
-        self._last_tray_hover_s = now
-        if self._hud_visible or self._hover_dwell_pending:
-            return
-        self._hover_dwell_pending = True
+        with self._hud_lock:
+            self._tray_hover_xy = (cursor_x, cursor_y)
+            self._last_tray_hover_s = time.monotonic()
+            if self._hud_visible or self._hover_dwell_pending:
+                return
+            self._hover_dwell_pending = True
+            generation = self._hud_generation
 
         def _dwell_check() -> None:
-            try:
-                time.sleep(0.16)
+            time.sleep(0.16)
+            with self._hud_lock:
+                if self._hud_generation != generation:
+                    return
+                self._hover_dwell_pending = False
                 if not self.running or self._hud_visible:
                     return
-                # Do not pop hover card if user is clicking/double-clicking
-                if os.name == "nt" and (_GUI_U32.GetAsyncKeyState(0x01) & 0x8000):
+                if any(_GUI_U32.GetAsyncKeyState(k) & 0x8000 for k in (0x01, 0x02)):
                     return
                 pt = wt.POINT()
-                if os.name == "nt" and _GUI_U32.GetCursorPos(ctypes.byref(pt)):
+                if _GUI_U32.GetCursorPos(ctypes.byref(pt)):
                     tx, ty = self._tray_hover_xy
                     if abs(int(pt.x) - tx) <= 32 and abs(int(pt.y) - ty) <= 32:
                         self.show_hud_at(int(pt.x), int(pt.y))
-            finally:
-                self._hover_dwell_pending = False
 
         threading.Thread(target=_dwell_check, daemon=True).start()
 
     def show_hud_at(self, cursor_x: int, cursor_y: int) -> None:
-        if not self.hud_win:
+        if not self.hud_win or self._hud_visible:
             return
         self._ensure_hwnds()
+        if not self.hud_hwnd:
+            return
         hud_w, hud_h = 356, 468
-        target_x, target_y = cursor_x - hud_w // 2, cursor_y - hud_h - 14
+        pw, ph = hud_w, hud_h
+        target_x, target_y = cursor_x - pw // 2, cursor_y - ph - 14
 
         if os.name == "nt":
             u32 = _GUI_U32
@@ -1808,34 +1827,28 @@ class KnowMeDesktopApp:
                 target_x = max(wx1 + margin, min(cursor_x - pw // 2, wx2 - pw - margin))
                 target_y = max(wy1 + margin, min(wy2 - ph - margin, cursor_y - ph - margin))
 
-                if not self._hud_visible:
-                    self.hud_win.show()
-                self._ensure_hwnds()
-                if self.hud_hwnd:
-                    HWND_TOPMOST = wt.HWND(-1)
-                    # SWP_NOACTIVATE | SWP_SHOWWINDOW so hover peek never steals focus or breaks double-click!
-                    u32.SetWindowPos(wt.HWND(self.hud_hwnd), HWND_TOPMOST, target_x, target_y, pw, ph, 0x0010 | 0x0040)
-                self._hud_rect_phys = (target_x, target_y, target_x + pw, target_y + ph)
-                self._hud_visible = True
-                self._hud_opened_at = time.time()
-                self._start_hud_hover_watcher()
-                return
-
-        self.hud_win.move(max(20, target_x), max(20, target_y))
-        self.hud_win.show()
+        # WinForms show() calls Activate(). Position and show the already-created
+        # HWND in one non-activating operation so the shell keeps foreground focus.
+        if not _GUI_U32.SetWindowPos(wt.HWND(self.hud_hwnd), wt.HWND(-1), target_x, target_y,
+                                     pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW):
+            self.log.warning("Tray popover placement failed: %s", ctypes.get_last_error())
+            return
+        self._hud_rect_phys = (target_x, target_y, target_x + pw, target_y + ph)
         self._hud_visible = True
-        self._hud_opened_at = time.time()
+        self._start_hud_hover_watcher()
 
     def _start_hud_hover_watcher(self) -> None:
         if os.name != "nt":
             return
+
+        generation = self._hud_generation
 
         def _watch() -> None:
             u32 = _GUI_U32
             outside_since = 0.0
             while self.running and self._hud_visible:
                 time.sleep(0.09)
-                if not self._hud_visible:
+                if not self._hud_visible or generation != self._hud_generation:
                     break
                 pt = wt.POINT()
                 if not u32.GetCursorPos(ctypes.byref(pt)):
@@ -1850,14 +1863,20 @@ class KnowMeDesktopApp:
                 # Safe corridor between tray icon and bottom of Mini HUD so moving mouse up into HUD never closes it
                 in_bridge = (min(hx1, tx - 36) <= px <= max(hx2, tx + 36)) and (hy2 - 12 <= py <= max(hy2 + 64, ty + 24))
 
-                if in_hud or in_tray or in_bridge or (time.time() - self._last_tray_hover_s) < 0.22:
+                now = time.monotonic()
+                if in_hud or in_tray or in_bridge or (now - self._last_tray_hover_s) < 0.22:
                     outside_since = 0.0
                 else:
                     if outside_since == 0.0:
-                        outside_since = time.time()
-                    elif (time.time() - outside_since) >= 0.30:
-                        self.hide_hud()
-                        break
+                        outside_since = now
+                    elif now - outside_since >= 0.30:
+                        with self._hud_lock:
+                            if generation != self._hud_generation:
+                                break
+                            if now - self._last_tray_hover_s >= 0.22:
+                                self.hide_hud()
+                                break
+                            outside_since = 0.0
 
         threading.Thread(target=_watch, daemon=True).start()
 
@@ -2489,6 +2508,10 @@ class KnowMeDesktopApp:
                         if k in body:
                             app_ref.cfg[k] = body[k]
                     app_ref._save_cfg()
+                    if body.get("theme") in ("light", "dark"):
+                        for frame in (app_ref.main_hwnd, app_ref.hud_hwnd):
+                            if frame:
+                                _apply_frame_theme(frame, body["theme"])
                     if "autostart" in body:
                         try:
                             set_autostart(bool(body["autostart"]))
@@ -2633,12 +2656,13 @@ class KnowMeDesktopApp:
             js_api=bridge,
             width=356,
             height=468,
+            focus=False,
             resizable=False,
             frameless=True,
             easy_drag=False,
             on_top=True,
             hidden=True,
-            background_color="#0B101C",
+            background_color="#FFFFFF" if self.cfg.get("theme") == "light" else "#0B101C",
         )
 
         def _on_started() -> None:

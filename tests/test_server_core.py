@@ -220,7 +220,17 @@ def test_t03_cross_midnight_split_and_screen_union(tmp_path: Path) -> None:
                         "start_ms": t_20,
                         "end_ms": t_20 + 30 * 60_000,
                     },
-                }
+                },
+                {
+                    "event_id": "p-system-ui",
+                    "kind": "phone.usage",
+                    "occurred_ms": t_20 - 60_000,
+                    "payload": {
+                        "package": "com.android.systemui",
+                        "start_ms": t_20 - 60_000,
+                        "end_ms": t_20,
+                    },
+                },
             ],
         },
     )
@@ -250,6 +260,7 @@ def test_t03_cross_midnight_split_and_screen_union(tmp_path: Path) -> None:
     assert d13["totals"]["phone_active_ms"] == 30 * 60_000
     assert d13["totals"]["pc_active_ms"] == 50 * 60_000
     assert d13["totals"]["combined_screen_union_ms"] == 60 * 60_000
+    assert [r["app_id"] for r in d13["screen_usage"]["phone_timeline"]] == ["tv.danmaku.bili"]
 
 
 def test_t04_spatial_spike_filter_wifi_poi_and_saved_labels(tmp_path: Path) -> None:

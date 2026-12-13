@@ -94,68 +94,111 @@
   // =========================================================================
   if (IS_HUD) {
     let lastPaused = false;
-    async function tickHud() {
+    let loading = false;
+    let refreshAfterAction = false;
+    const byId = id => document.getElementById(id);
+    function setText(el, value) {
+      if (el.textContent !== value) el.textContent = value;
+    }
+    function setIcon(el, url) {
+      if (el.getAttribute("src") !== url) el.src = url;
+    }
+    function setBar(el, percent) {
+      const width = Math.round(percent * 100) / 100 + "%";
+      if (el.style.width !== width) el.style.width = width;
+    }
+
+    // Both desktop windows use the same local origin. Prefer its live theme to
+    // an older state response that was already in flight when the user clicked.
+    function syncTheme(fallback) {
+      let theme = fallback;
+      try {
+        theme = localStorage.getItem("knowme_desktop_theme") || fallback;
+      } catch (_e) {}
+      if ((theme === "light" || theme === "dark") && document.documentElement.dataset.theme !== theme) {
+        document.documentElement.dataset.theme = theme;
+      }
+    }
+    window.addEventListener("storage", e => {
+      if (e.key === "knowme_desktop_theme") syncTheme(e.newValue);
+    });
+    syncTheme();
+
+    // Three permanent rank slots avoid recreating images and progress bars on every tick.
+    const slots = Array.from({ length: 3 }, (_, i) => {
+      const row = byId("hudRankTemplate").content.firstElementChild.cloneNode(true);
+      const bar = row.querySelector(".bar-fill");
+      if (i === 0) bar.classList.add("is-top1");
+      byId("hudTopApps").appendChild(row);
+      return {
+        row, bar, icon: row.querySelector("img"),
+        name: row.querySelector(".hud-bar-name"), duration: row.querySelector(".app-dur"),
+      };
+    });
+    function updateRanks(apps) {
+      const empty = byId("hudNoApps");
+      if (empty.hidden !== !!apps.length) empty.hidden = !!apps.length;
+      const maxMs = Math.max(1, apps[0]?.duration_ms || 0);
+      slots.forEach((slot, index) => {
+        const app = apps[index];
+        if (slot.row.hidden !== !app) slot.row.hidden = !app;
+        if (!app) return;
+        setIcon(slot.icon, iconUrl(app.exe, app.app_name));
+        setText(slot.name, app.app_name || app.exe);
+        setText(slot.duration, fmtDurMs(app.duration_ms));
+        setBar(slot.bar, Math.max(4, Math.round(app.duration_ms / maxMs * 100)));
+      });
+    }
+
+    async function tickHud(afterAction = false) {
+      if (loading) {
+        if (afterAction) refreshAfterAction = true;
+        return;
+      }
+      loading = true;
       try {
         const st = await jget("/api/local/state?hud=1");
+        if (refreshAfterAction) return;
+        syncTheme(st.theme);
         lastPaused = !!st.paused;
-        const dot = document.getElementById("hudPulseDot");
-        const lbl = document.getElementById("hudStateLabel");
-        if (st.paused) {
-          dot.className = "pulse-dot is-paused";
-          const rm = Math.max(1, Math.ceil((st.paused_rem_s || 0) / 60));
-          lbl.textContent = `已暂停记录 (${rm}m 后恢复)`;
-          document.getElementById("hudPauseTxt").textContent = "恢复记录";
+        const dot = byId("hudPulseDot");
+        const dotClass = st.paused ? "pulse-dot is-paused" : "pulse-dot is-live";
+        if (dot.className !== dotClass) dot.className = dotClass;
+        const rm = Math.max(1, Math.ceil((st.paused_rem_s || 0) / 60));
+        setText(byId("hudStateLabel"), st.paused
+          ? `已暂停记录 (${rm}m 后恢复)`
+          : st.media_active ? "影音保活中 · 正在记录" : (st.state_label || "正在等待活动"));
+        setText(byId("hudPauseTxt"), st.paused ? "恢复记录" : "暂停 30m");
+        setText(byId("hudTodayTotal"), fmtDurMs(st.today_total_ms));
+        setText(byId("hudSwitches"), `切换 ${st.switches_today || 0} 次`);
+        const pending = Number(st.pending_remote_erases || 0);
+        setText(byId("hudQueueInfo"), `待传 ${st.queue_depth || 0} 条 · ` +
+          (pending ? `待远程擦除 ${pending}` : st.last_sync_ok || ""));
+
+        const app = st.cur_app;
+        if (app) {
+          setIcon(byId("hudCurIcon"), app.fav_icon || iconUrl(app.exe, app.app_name));
+          setText(byId("hudCurApp"), app.url_domain ? `${app.app_name} · ${app.url_domain}` : app.app_name);
+          setText(byId("hudCurDur"), fmtClockSec(app.cur_dur_ms));
+          setText(byId("hudCurTitle"), app.win_title || app.exe);
         } else {
-          dot.className = "pulse-dot is-live";
-          lbl.textContent = st.media_active ? "影音保活中 · 正在记录" : (st.state_label || "正在等待活动");
-          document.getElementById("hudPauseTxt").textContent = "暂停 30m";
+          setIcon(byId("hudCurIcon"), "/assets/app_icon.png");
+          setText(byId("hudCurApp"), st.state_label || "当前无活跃焦点");
+          setText(byId("hudCurDur"), "--:--");
+          setText(byId("hudCurTitle"), "操作任意软件后自动恢复计时");
         }
-
-        document.getElementById("hudTodayTotal").textContent = fmtDurMs(st.today_total_ms);
-        document.getElementById("hudSwitches").textContent = `切换 ${st.switches_today || 0} 次`;
-        const remoteEraseCount = Number(st.pending_remote_erases || 0);
-        document.getElementById("hudQueueInfo").textContent = remoteEraseCount
-          ? `待传 ${st.queue_depth || 0} 条 · 待远程擦除 ${remoteEraseCount}`
-          : `待传 ${st.queue_depth || 0} 条 · ${st.last_sync_ok || ""}`;
-
-        if (st.cur_app) {
-          document.getElementById("hudCurIcon").src = st.cur_app.fav_icon || iconUrl(st.cur_app.exe, st.cur_app.app_name);
-          document.getElementById("hudCurApp").textContent = st.cur_app.url_domain
-            ? `${st.cur_app.app_name} · ${st.cur_app.url_domain}`
-            : st.cur_app.app_name;
-          document.getElementById("hudCurDur").textContent = fmtClockSec(st.cur_app.cur_dur_ms);
-          document.getElementById("hudCurTitle").textContent = st.cur_app.win_title || st.cur_app.exe;
-        } else {
-          document.getElementById("hudCurApp").textContent = st.state_label || "当前无活跃焦点";
-          document.getElementById("hudCurDur").textContent = "--:--";
-          document.getElementById("hudCurTitle").textContent = "操作任意软件后自动恢复计时";
-        }
-
         const remainPct = st.media_active ? 100 : Math.max(0, Math.min(100, (1 - (st.idle_s || 0) / (st.idle_cutoff_s || 300)) * 100));
-        document.getElementById("hudIdleFill").style.width = `${st.paused ? 0 : remainPct}%`;
-
-        const apps = st.top_apps_short || [];
-        const box = document.getElementById("hudTopApps");
-        if (!apps.length) {
-          box.innerHTML = `<div class="hud-caption">今日刚开始统计，切换窗口后自动展示排行</div>`;
-        } else {
-          const maxMs = Math.max(1, apps[0].duration_ms);
-          box.innerHTML = apps.slice(0, 3).map((a, idx) => {
-            const w = Math.max(4, Math.round((a.duration_ms / maxMs) * 100));
-            return `
-              <div class="hud-bar-item">
-                <img src="${iconUrl(a.exe, a.app_name)}" alt="" class="app-ico-sm" />
-                <div style="flex:1;min-width:0">
-                  <div style="display:flex;justify-content:space-between;margin-bottom:3px">
-                    <span class="hud-bar-name">${esc(a.app_name)}</span>
-                    <span class="app-dur">${fmtDurMs(a.duration_ms)}</span>
-                  </div>
-                  <div class="bar-track"><div class="bar-fill ${idx === 0 ? "is-top1" : ""}" style="width:${w}%"></div></div>
-                </div>
-              </div>`;
-          }).join("");
+        setBar(byId("hudIdleFill"), st.paused ? 0 : remainPct);
+        updateRanks(st.top_apps_short || []);
+      } catch (_e) {
+        // Leave the last good frame in place until the next successful poll.
+      } finally {
+        loading = false;
+        if (refreshAfterAction) {
+          refreshAfterAction = false;
+          tickHud();
         }
-      } catch (_e) {}
+      }
     }
 
     document.getElementById("btnHudOpenMain").addEventListener("click", () => winCtl("hud_open_main", { tab: "overview" }));
@@ -163,15 +206,15 @@
     document.getElementById("btnHudJournal").addEventListener("click", () => winCtl("hud_open_main", { tab: "journal" }));
     document.getElementById("btnHudPause").addEventListener("click", async () => {
       await jpost("/api/local/pause", { minutes: lastPaused ? 0 : 30 });
-      tickHud();
+      tickHud(true);
     });
     document.getElementById("btnHudErase15").addEventListener("click", async () => {
       await jpost("/api/local/erase", { minutes: 15 });
-      tickHud();
+      tickHud(true);
     });
     document.getElementById("btnHudSync").addEventListener("click", async () => {
       await jpost("/api/local/sync");
-      tickHud();
+      tickHud(true);
     });
 
     tickHud();
