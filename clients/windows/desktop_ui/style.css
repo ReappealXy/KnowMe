@@ -552,6 +552,25 @@ html.is-hud #hudApp {
   font-weight: 650;
 }
 
+.media-live-badge {
+  border: 1px solid color-mix(in srgb, var(--emerald) 44%, transparent);
+  border-radius: 999px;
+  padding: 2px 6px;
+  color: var(--emerald);
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.remote-erase-choice {
+  margin-top: 12px;
+}
+
+#pendingRemoteEraseNote {
+  margin-top: 6px;
+  color: var(--amber, #eab308);
+}
+
 .idle-ring {
   width: 18px;
   height: 18px;
@@ -911,15 +930,19 @@ html.is-hud #hudApp {
   text-overflow: ellipsis;
 }
 
-/* ── 24-Hour Multi-Track Laser Time-Scrubber ────────────────────────────── */
+/* ── 24-Hour Multi-Track Laser Time-Scrubber & Storyline ─────────────────── */
 
 .scrubber-stage {
+  --tl-left: 80px;
+  --tl-right: 188px;
   position: relative;
   padding: 6px 0 4px;
   cursor: crosshair;
 }
 
 .scrubber-tracks {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -933,7 +956,8 @@ html.is-hud #hudApp {
 
 .t-label {
   width: 68px;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 550;
   color: var(--fg-secondary);
   flex-shrink: 0;
 }
@@ -941,43 +965,156 @@ html.is-hud #hudApp {
 .t-lane {
   position: relative;
   flex: 1;
-  height: 22px;
+  min-width: 0;
+  height: 28px;
   background: var(--bg-sunken);
-  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
   overflow: hidden;
+}
+
+:root[data-theme="light"] .t-lane {
+  background: #f1f5fb;
+}
+
+.t-lane-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 
 .t-block {
   position: absolute;
   top: 2px;
   bottom: 2px;
-  min-width: 2.5px;
-  border-radius: 4px;
-  transition: filter 120ms ease, transform 120ms ease;
+  min-width: 3.5px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  transition: filter 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
   cursor: pointer;
 }
 
 .t-block:hover {
-  filter: brightness(1.22);
-  transform: scaleY(1.08);
-  z-index: 4;
+  filter: brightness(1.12);
+  transform: scaleY(1.05);
+  z-index: 5;
 }
 
-.c-sleep { background: var(--indigo); }
-.c-sleep-deep { background: #4338ca; }
-.c-sleep-rem { background: #818cf8; }
-.c-stay { background: var(--emerald); }
-.c-trip { background: var(--cyan); }
-.c-pc { background: var(--violet); }
-.c-phone { background: var(--amber); }
-.c-sport { background: var(--coral); }
-.c-gap { background: rgba(148, 179, 214, 0.16); }
+.t-block.is-locked {
+  box-shadow: 0 0 0 1.5px var(--fg-primary);
+  z-index: 6;
+}
+
+.t-block-lbl {
+  position: relative;
+  z-index: 2;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 650;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.34);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-stage-ribbon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3.5px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.t-stage-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.t-stage-seg.is-deep { background: #312e81; }
+.t-stage-seg.is-rem { background: #a5b4fc; }
+.t-stage-seg.is-awake { background: #fbbf24; }
+
+.t-summary {
+  width: 176px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  line-height: 1.24;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.t-sum-val {
+  max-width: 176px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fg-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-sum-val.is-muted {
+  font-weight: 550;
+  color: var(--fg-muted);
+}
+
+.t-sum-sub {
+  max-width: 176px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.c-sleep { background: #4f46e5; }
+.c-sleep-deep { background: #3730a3; }
+.c-sleep-rem { background: #6366f1; }
+.c-stay { background: #0d9f6e; }
+:root[data-theme="light"] .c-stay { background: #059669; }
+.c-trip { background: #0891b2; }
+:root[data-theme="light"] .c-trip { background: #0284c7; }
+.c-pc { background: #7c3aed; }
+.c-phone { background: #d97706; }
+.c-sport { background: #e11d48; }
+.c-gap { background: rgba(148, 179, 214, 0.18); }
+:root[data-theme="light"] .c-gap { background: rgba(15, 23, 42, 0.08); }
+
+.scrubber-lock-band {
+  position: absolute;
+  top: 4px;
+  bottom: 30px;
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald);
+  border-radius: 6px;
+  pointer-events: none;
+  z-index: 1;
+}
 
 .scrubber-axis {
   display: flex;
   justify-content: space-between;
-  padding-left: 80px;
-  margin-top: 6px;
+  padding-left: var(--tl-left);
+  padding-right: var(--tl-right);
+  margin-top: 5px;
   font-size: 12px;
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
@@ -986,51 +1123,32 @@ html.is-hud #hudApp {
 .scrubber-laser {
   position: absolute;
   top: 4px;
-  bottom: 24px;
+  bottom: 28px;
   width: 1.5px;
   background: var(--emerald);
   pointer-events: none;
   z-index: 15;
 }
 
-.scrubber-hud {
-  position: absolute;
-  top: -8px;
-  transform: translate(-50%, -100%);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  padding: 9px 12px;
-  box-shadow: var(--shadow-float);
-  pointer-events: none;
-  z-index: 30;
-  min-width: 220px;
-  max-width: 310px;
-  font-size: 12px;
-}
-
-.sh-time {
-  font-weight: 700;
-  color: var(--emerald);
-  margin-bottom: 4px;
-  font-size: 12.5px;
-}
-
-.sh-line {
-  color: var(--fg-primary);
-  font-size: 12px;
-  line-height: 1.45;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.track-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+  padding-left: 80px;
 }
 
 .track-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
-  margin-top: 10px;
-  padding-left: 80px;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.track-legend-tip {
   font-size: 12px;
   color: var(--fg-muted);
 }
@@ -1042,6 +1160,190 @@ html.is-hud #hudApp {
   border-radius: 3px;
   margin-right: 5px;
   vertical-align: -1px;
+}
+
+/* Docked Inspector Bar (Replaces Drifting Floating Tooltip) */
+.scrubber-inspector {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 44px;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.scrubber-inspector.is-locked {
+  background: var(--bg-selected);
+  border-color: var(--emerald);
+}
+
+.si-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.si-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scrubber-inspector.is-locked .si-badge {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #ffffff;
+}
+
+.si-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--fg-primary);
+  font-variant-numeric: tabular-nums;
+  max-width: 340px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.si-chip b {
+  color: var(--fg-secondary);
+  font-weight: 600;
+}
+
+.si-hint {
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.si-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Chronological Day Storyline / Period Summary Cards */
+.story-chapters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.story-chapter-card {
+  appearance: none;
+  font-family: inherit;
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  color: var(--fg-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.story-chapter-card:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.story-chapter-card.is-locked {
+  background: var(--bg-selected);
+  border-color: var(--emerald);
+}
+
+.sc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.sc-time {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--fg-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-badge {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--emerald);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sc-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--fg-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-title .lg-dot {
+  margin-right: 0;
+  flex-shrink: 0;
+}
+
+.sc-line {
+  font-size: 12px;
+  color: var(--fg-secondary);
+  line-height: 1.38;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 960px) {
+  .scrubber-stage {
+    --tl-right: 148px;
+  }
+  .t-summary,
+  .t-sum-val,
+  .t-sum-sub {
+    width: 136px;
+    max-width: 136px;
+  }
 }
 
 /* ── Overview Split Layout: Hourly Accordion + Side Lists ───────────────── */
@@ -2689,7 +2991,8 @@ html.dawn-reveal-keys .dawn-keycap.is-pressed {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  padding-left: 80px;
+  padding-left: var(--tl-left, 80px);
+  padding-right: var(--tl-right, 188px);
   height: 7px;
   margin-top: 4px;
   pointer-events: none;

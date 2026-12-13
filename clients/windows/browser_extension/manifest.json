@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "KnowMe Web Tracker",
-  "version": "2.1.0",
-  "description": "将当前活动网页的精确域名、标题、网站图标与音视频播放状态零开销同步至本机 KnowMe 桌面端（自动跳过无痕隐私窗口）。",
+  "version": "2.1.1",
+  "description": "将当前标签页、窗口焦点和发声状态同步至本机 KnowMe 桌面端，跳过无痕窗口。",
   "permissions": [
     "tabs",
     "alarms"

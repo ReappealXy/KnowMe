@@ -23,6 +23,7 @@ import time
 import urllib.error
 import urllib.request
 import winreg
+import journal_store
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -262,6 +263,10 @@ def get_foreground_app_detail(
     return exe_name, friendly, title, full_path
 
 
+def foreground_id():
+    return str(_TRAY_U32.GetForegroundWindow() or 0)
+
+
 def get_foreground_app() -> Optional[Tuple[str, str, str]]:
     """Backward-compatible 3-tuple wrapper."""
     det = get_foreground_app_detail()
@@ -285,6 +290,8 @@ class LocalEventQueue:
                     payload_json TEXT NOT NULL
                 )"""
             )
+            conn.execute("""CREATE TABLE IF NOT EXISTS erase_requests(
+                start_ms INTEGER, end_ms INTEGER, binding TEXT, PRIMARY KEY(start_ms,end_ms))""")
             conn.commit()
         finally:
             conn.close()
@@ -300,12 +307,13 @@ class LocalEventQueue:
         finally:
             conn.close()
 
-    def peek_batch(self, limit: int = 80) -> List[Dict[str, Any]]:
+    def peek_batch(self, limit: int = 80, through_ms: int = 2**62) -> List[Dict[str, Any]]:
         conn = sqlite3.connect(str(self.db_path))
         try:
             rows = conn.execute(
-                "SELECT event_id, kind, occurred_ms, payload_json FROM queue ORDER BY occurred_ms ASC LIMIT ?",
-                (limit,),
+                """SELECT event_id, kind, occurred_ms, payload_json FROM queue
+                   WHERE kind != 'pc.focus' OR json_extract(payload_json,'$.end_ms') <= ?
+                   ORDER BY occurred_ms ASC LIMIT ?""", (through_ms, limit),
             ).fetchall()
             return [
                 {
@@ -331,17 +339,21 @@ class LocalEventQueue:
         finally:
             conn.close()
 
-    def erase_since_ms(self, cutoff_ms: int) -> int:
-        conn = sqlite3.connect(str(self.db_path))
-        try:
-            cur = conn.execute(
-                "DELETE FROM queue WHERE kind='pc.focus' AND occurred_ms >= ?",
-                (cutoff_ms,),
-            )
-            conn.commit()
-            return int(cur.rowcount or 0)
-        finally:
-            conn.close()
+    @staticmethod
+    def trim(conn, cutoff_ms):
+        removed = conn.execute("DELETE FROM queue WHERE kind='pc.focus' AND occurred_ms>=?", (cutoff_ms,)).rowcount
+        trimmed = conn.execute("""UPDATE queue SET payload_json=json_set(payload_json,'$.end_ms',?)
+            WHERE kind='pc.focus' AND occurred_ms<? AND json_extract(payload_json,'$.end_ms')>?""",
+            (cutoff_ms, cutoff_ms, cutoff_ms)).rowcount
+        return removed + trimmed
+
+    def pending_erases(self):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute("SELECT start_ms,end_ms,binding FROM erase_requests ORDER BY end_ms").fetchall()
+
+    def complete_erase(self, start, end):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM erase_requests WHERE start_ms=? AND end_ms=?", (start, end))
 
     def count(self) -> int:
         conn = sqlite3.connect(str(self.db_path))
@@ -351,8 +363,9 @@ class LocalEventQueue:
             conn.close()
 
 
-def flush_once(queue: LocalEventQueue, cfg: Dict[str, Any], log: logging.Logger) -> bool:
-    events = queue.peek_batch(80)
+def flush_once(queue: LocalEventQueue, cfg: Dict[str, Any], log: logging.Logger,
+               through_ms: int = 2**62) -> bool:
+    events = queue.peek_batch(80, through_ms)
     if not events:
         return True
 
@@ -365,7 +378,7 @@ def flush_once(queue: LocalEventQueue, cfg: Dict[str, Any], log: logging.Logger)
     if not token or not endpoints:
         return False
 
-    sig = hashlib.sha1(",".join(e["event_id"] for e in events).encode("utf-8")).hexdigest()[:20]
+    sig = hashlib.sha256(json.dumps(events, sort_keys=True).encode()).hexdigest()[:24]
     body = json.dumps(
         {
             "schema_version": 1,
@@ -398,53 +411,41 @@ def flush_once(queue: LocalEventQueue, cfg: Dict[str, Any], log: logging.Logger)
     return False
 
 
-def sync_local_journal_if_configured(cfg: Dict[str, Any], log: logging.Logger) -> Optional[Path]:
-    jdir = cfg.get("journal_dir", "").strip()
-    priv_url = cfg.get("private_url", "").strip().rstrip("/")
-    priv_tok = cfg.get("private_token", "").strip()
-    if not (jdir and priv_url and priv_tok):
-        return None
+def erase_binding(cfg):
+    base = cfg.get("private_url", "").strip().rstrip("/")
+    device = cfg.get("device_token", "").strip()
+    return hashlib.sha256((base + "\n" + device).encode()).hexdigest() if base and device else ""
 
-    today = datetime.now().strftime("%Y-%m-%d")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def send_erase(cfg, start, end, binding):
+    if not binding or binding != erase_binding(cfg):
+        return False
+    base = cfg["private_url"].strip().rstrip("/")
     req = urllib.request.Request(
-        f"{priv_url}/api/v1/journal/{today}?fmt=json",
-        headers={"X-Token": priv_tok},
-    )
+        base + "/api/v1/pc/erase",
+        data=json.dumps(dict(start_ms=start, end_ms=end, device_token=cfg["device_token"].strip())).encode(),
+        headers={"X-Token": cfg["private_token"], "Content-Type": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as resp:
+        result = json.loads(resp.read().decode("utf-8"))
+        return result.get("ok") is True and not result.get("journal_refresh_errors")
+
+
+def fetch_journal(cfg, day):
+    day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
+    base = cfg["private_url"].strip().rstrip("/")
+    req = urllib.request.Request(f"{base}/api/v1/journal/{day}?fmt=json",
+                                 headers={"X-Token": cfg["private_token"]})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def sync_local_journal_if_configured(cfg, log, day=None):
+    jdir = cfg.get("journal_dir", "").strip()
+    if not (jdir and cfg.get("private_url") and cfg.get("private_token")):
+        return None
+    day = day or datetime.now().strftime("%Y-%m-%d")
     try:
-        with opener.open(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        auto_block = data.get("auto_block", "")
-        if not auto_block:
-            return None
-
-        target_dir = Path(jdir)
-        target_dir.mkdir(parents=True, exist_ok=True)
-        target_file = target_dir / f"{today}.md"
-        auto_start = "<!-- KNOWME:AUTO:START -->"
-        auto_end = "<!-- KNOWME:AUTO:END -->"
-
-        if target_file.is_file():
-            existing = target_file.read_text(encoding="utf-8")
-            i1, i2 = existing.find(auto_start), existing.find(auto_end)
-            if 0 <= i1 < i2:
-                merged = (
-                    existing[:i1].rstrip("\n")
-                    + "\n\n"
-                    + auto_block
-                    + "\n\n"
-                    + existing[i2 + len(auto_end) :].lstrip("\n")
-                )
-            else:
-                lines = existing.splitlines()
-                if lines and lines[0].startswith("# "):
-                    merged = lines[0] + "\n\n" + auto_block + "\n\n" + "\n".join(lines[1:]).lstrip("\n")
-                else:
-                    merged = auto_block + "\n\n" + existing
-            target_file.write_text(merged, encoding="utf-8")
-        else:
-            target_file.write_text(data.get("markdown", ""), encoding="utf-8")
-        return target_file
+        return journal_store.refresh(jdir, day, fetch_journal(cfg, day))
     except Exception as exc:
         log.warning("Local journal sync skipped: %s", exc)
         return None

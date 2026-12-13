@@ -214,6 +214,7 @@
           <div class="capsule-text">
             <span id="topCurApp" class="capsule-app">正在监听焦点</span>
             <span id="topCurTimer" class="capsule-dur">00:00</span>
+            <span id="topMediaBadge" class="media-live-badge" hidden>影音保活</span>
           </div>
           <svg class="idle-ring" viewBox="0 0 24 24" title="5 分钟无键鼠动作自动截断">
             <circle class="idle-ring-bg" cx="12" cy="12" r="9" />
@@ -281,12 +282,12 @@
             </div>
           </div>
 
-          <!-- 24h Multi-Track Laser Time-Scrubber Panel -->
+          <!-- 24h Multi-Track Laser Time-Scrubber & Storyline Panel -->
           <section class="panel">
             <div class="panel-head">
               <div class="panel-title-wrap">
                 <h2>一天的形状</h2>
-                <span class="panel-note">滑动时间轴可透视任意时刻的空间位置、电脑窗口、手机应用与心率</span>
+                <span class="panel-note">免悬停直览各轨汇总与全天时段故事线；点击任意色块或时段卡可锁定透视明细</span>
               </div>
               <div class="panel-tools">
                 <div class="seg-group" id="tlScopeTabs" role="tablist">
@@ -299,20 +300,28 @@
             </div>
 
             <div class="scrubber-stage" id="scrubberStage">
+              <div id="scrubberLockBand" class="scrubber-lock-band" hidden></div>
               <div id="scrubberTracks" class="scrubber-tracks"></div>
+              <div id="scrubberVernier" class="scrubber-vernier"></div>
               <div id="scrubberAxis" class="scrubber-axis"></div>
               <div id="scrubberLaser" class="scrubber-laser" hidden></div>
-              <div id="scrubberHud" class="scrubber-hud" hidden></div>
             </div>
 
-            <div class="track-legend">
-              <span><i class="lg-dot c-sleep"></i>睡眠分期</span>
-              <span><i class="lg-dot c-stay"></i>空间停留</span>
-              <span><i class="lg-dot c-trip"></i>移动出行</span>
-              <span><i class="lg-dot c-pc"></i>电脑专注</span>
-              <span><i class="lg-dot c-phone"></i>手机活跃</span>
-              <span><i class="lg-dot c-sport"></i>专项运动</span>
+            <div class="track-legend-row">
+              <div class="track-legend">
+                <span><i class="lg-dot c-sleep"></i>睡眠分期</span>
+                <span><i class="lg-dot c-stay"></i>空间停留</span>
+                <span><i class="lg-dot c-trip"></i>移动出行</span>
+                <span><i class="lg-dot c-pc"></i>电脑专注</span>
+                <span><i class="lg-dot c-phone"></i>手机活跃</span>
+                <span><i class="lg-dot c-sport"></i>专项运动</span>
+              </div>
+              <span class="track-legend-tip">右侧数值随「全天 / 上午 / 下午 / 夜晚」自动重算</span>
             </div>
+
+            <div id="scrubberInspector" class="scrubber-inspector"></div>
+
+            <div id="scrubberChapters" class="story-chapters-grid"></div>
           </section>
 
           <!-- Split Overview Grid: Hourly Accordion Stream + Live Native App Bars -->
@@ -546,6 +555,22 @@
                 <div class="divider"></div>
 
                 <div id="dawnGuardedEraserMount"></div>
+                <label class="form-field remote-erase-choice">
+                  <span>同时删除服务器上的对应记录</span>
+                  <input type="checkbox" id="cfgRemoteEraseOnce" class="toggle-chk" />
+                </label>
+                <p class="help-copy">默认只擦除本机。勾选后，每次擦除都会再弹出确认，并在服务器不可用时排队等待。</p>
+
+                <div class="field-block" style="margin-top:14px">
+                  <label for="cfgMediaLimit">影音播放时最长无操作记录时间</label>
+                  <select id="cfgMediaLimit" class="text-input">
+                    <option value="60">60分钟</option>
+                    <option value="90">90分钟</option>
+                    <option value="120">120分钟</option>
+                    <option value="180">180分钟</option>
+                  </select>
+                  <div id="pendingRemoteEraseNote" class="help-copy" hidden></div>
+                </div>
 
                 <div class="divider"></div>
 
@@ -728,6 +753,7 @@
   <div id="toastHost" class="toast-host" aria-live="polite"></div>
 
   <script src="/dawn_micro.js"></script>
+  <script src="/data_helpers.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

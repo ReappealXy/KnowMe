@@ -197,6 +197,7 @@ CREATE TABLE IF NOT EXISTS usage_open_states (
 
 CREATE TABLE IF NOT EXISTS usage_sessions (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id        TEXT,
     local_date      TEXT NOT NULL,
     device_kind     TEXT NOT NULL,
     source_id       TEXT NOT NULL,
@@ -210,6 +211,18 @@ CREATE TABLE IF NOT EXISTS usage_sessions (
     UNIQUE(source_id, app_id, start_ms, end_ms)
 );
 CREATE INDEX IF NOT EXISTS idx_usage_date ON usage_sessions(local_date, device_kind, start_ms);
+
+-- Persistent privacy tombstones prevent a delayed/offline PC upload from
+-- restoring data the user already erased.
+CREATE TABLE IF NOT EXISTS pc_usage_erasures (
+    source_id       TEXT NOT NULL,
+    start_ms        INTEGER NOT NULL,
+    end_ms          INTEGER NOT NULL,
+    created_ms      INTEGER NOT NULL,
+    PRIMARY KEY (source_id, start_ms, end_ms),
+    CHECK (end_ms > start_ms)
+);
+CREATE INDEX IF NOT EXISTS idx_pc_erasure_range ON pc_usage_erasures(source_id, start_ms, end_ms);
 
 CREATE TABLE IF NOT EXISTS workouts (
     sport_id        TEXT PRIMARY KEY,
@@ -295,6 +308,9 @@ class KnowMeDB:
             conn = self.connect(full_sync=True)
             try:
                 conn.executescript(SCHEMA_SQL)
+                usage_cols = {r[1] for r in conn.execute("PRAGMA table_info(usage_sessions)").fetchall()}
+                if "event_id" not in usage_cols:
+                    conn.execute("ALTER TABLE usage_sessions ADD COLUMN event_id TEXT")
             finally:
                 conn.close()
 
@@ -331,6 +347,103 @@ class KnowMeDB:
                 }
             )
         )
+
+    @staticmethod
+    def _subtract_ranges(
+        start_ms: int, end_ms: int, ranges: List[Tuple[int, int]]
+    ) -> List[Tuple[int, int]]:
+        """Return portions of [start_ms, end_ms) not covered by erase ranges."""
+        if end_ms <= start_ms:
+            return []
+        kept: List[Tuple[int, int]] = []
+        cursor = start_ms
+        for erase_start, erase_end in sorted(ranges):
+            if erase_end <= cursor or erase_start >= end_ms:
+                continue
+            if erase_start > cursor:
+                kept.append((cursor, min(erase_start, end_ms)))
+            cursor = max(cursor, erase_end)
+            if cursor >= end_ms:
+                break
+        if cursor < end_ms:
+            kept.append((cursor, end_ms))
+        return [(s, e) for s, e in kept if e > s]
+
+    @staticmethod
+    def _pc_erasure_ranges(
+        conn: sqlite3.Connection, source_id: str
+    ) -> List[Tuple[int, int]]:
+        rows = conn.execute(
+            "SELECT start_ms, end_ms FROM pc_usage_erasures WHERE source_id=? ORDER BY start_ms",
+            (source_id,),
+        ).fetchall()
+        merged: List[Tuple[int, int]] = []
+        for row in rows:
+            start_ms, end_ms = int(row[0]), int(row[1])
+            if merged and start_ms <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end_ms))
+            else:
+                merged.append((start_ms, end_ms))
+        return merged
+
+    @staticmethod
+    def _pc_fragment_id(event_id: str, start_ms: int, end_ms: int, index: int) -> str:
+        suffix = hashlib.sha256(f"{event_id}:{start_ms}:{end_ms}".encode("utf-8")).hexdigest()[:12]
+        return f"{event_id[:100]}-keep-{index}-{suffix}"
+
+    def _store_pc_focus_fragments(
+        self,
+        conn: sqlite3.Connection,
+        source_id: str,
+        ev: IngestEvent,
+        fragments: List[Tuple[int, int]],
+        now_ms: int,
+        dirty_dates: Set[str],
+        original_digest: Optional[str] = None,
+    ) -> int:
+        """Store only non-erased pieces of a PC interval, retaining replay identity."""
+        original_digest = original_digest or self._event_digest(ev)
+        conn.execute(
+            """INSERT INTO raw_events(
+                source_id, event_id, kind, occurred_ms, received_ms, tz, source_seq,
+                payload_json, event_sha256
+            ) VALUES (?, ?, 'pc.focus.erased', ?, ?, ?, ?, '{}', ?)""",
+            (source_id, ev.event_id, ev.occurred_ms, now_ms, ev.tz, ev.source_seq, original_digest),
+        )
+        inserted = 1
+        for idx, (start_ms, end_ms) in enumerate(fragments):
+            fragment_id = self._pc_fragment_id(ev.event_id, start_ms, end_ms, idx)
+            fragment_payload = dict(ev.payload)
+            fragment_payload["start_ms"] = start_ms
+            fragment_payload["end_ms"] = end_ms
+            fragment_event = IngestEvent(
+                event_id=fragment_id,
+                kind="pc.focus",
+                occurred_ms=max(ev.occurred_ms, start_ms),
+                tz=ev.tz,
+                source_seq=ev.source_seq,
+                payload=fragment_payload,
+            )
+            digest = self._event_digest(fragment_event)
+            conn.execute(
+                """INSERT OR IGNORE INTO raw_events(
+                    source_id, event_id, kind, occurred_ms, received_ms, tz, source_seq,
+                    payload_json, event_sha256
+                ) VALUES (?, ?, 'pc.focus', ?, ?, ?, ?, ?, ?)""",
+                (
+                    source_id,
+                    fragment_id,
+                    fragment_event.occurred_ms,
+                    now_ms,
+                    fragment_event.tz,
+                    fragment_event.source_seq,
+                    _canonical_json(fragment_payload),
+                    digest,
+                ),
+            )
+            self._materialize_event(conn, source_id, fragment_event, dirty_dates)
+            inserted += 1
+        return inserted
 
     def ingest_batch(
         self,
@@ -379,6 +492,26 @@ class KnowMeDB:
                         duplicates += 1
                         accepted_ids.append(ev.event_id)
                         continue
+
+                    if ev.kind == "pc.focus":
+                        erasures = self._pc_erasure_ranges(conn, source_id)
+                        if erasures:
+                            if "end_ms" in ev.payload:
+                                start_ms = int(ev.payload.get("start_ms", ev.occurred_ms))
+                                end_ms = int(ev.payload["end_ms"])
+                                fragments = self._subtract_ranges(start_ms, end_ms, erasures)
+                                if fragments != [(start_ms, end_ms)]:
+                                    inserted += self._store_pc_focus_fragments(
+                                        conn, source_id, ev, fragments, now_ms, dirty_dates
+                                    )
+                                    accepted_ids.append(ev.event_id)
+                                    continue
+                            elif any(s <= ev.occurred_ms < e for s, e in erasures):
+                                inserted += self._store_pc_focus_fragments(
+                                    conn, source_id, ev, [], now_ms, dirty_dates
+                                )
+                                accepted_ids.append(ev.event_id)
+                                continue
 
                     payload_str = _canonical_json(ev.payload)
                     conn.execute(
@@ -440,6 +573,136 @@ class KnowMeDB:
                 )
                 conn.execute("COMMIT;")
                 return resp_obj
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+            finally:
+                conn.close()
+
+    def erase_pc_usage_range(
+        self, source_id: str, start_ms: int, end_ms: int
+    ) -> Dict[str, Any]:
+        """Erase one source's PC usage in [start_ms, end_ms), including future replays."""
+        if end_ms <= start_ms:
+            raise ValueError("end_ms must be greater than start_ms")
+        now_ms = int(time.time() * 1000)
+        dirty_dates: Set[str] = {
+            d for d, _s, _e in split_interval_by_local_days(start_ms, end_ms, self.report_tz)
+        }
+        redacted_events = 0
+        trimmed_sessions = 0
+        with self._write_lock:
+            conn = self.connect(full_sync=True)
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                conn.execute(
+                    "INSERT OR IGNORE INTO pc_usage_erasures(source_id,start_ms,end_ms,created_ms) VALUES (?,?,?,?)",
+                    (source_id, start_ms, end_ms, now_ms),
+                )
+                erasures = self._pc_erasure_ranges(conn, source_id)
+
+                rows = conn.execute(
+                    """SELECT * FROM raw_events
+                       WHERE source_id=? AND kind='pc.focus'
+                         AND COALESCE(CAST(json_extract(payload_json,'$.start_ms') AS INTEGER), occurred_ms) < ?
+                         AND COALESCE(CAST(json_extract(payload_json,'$.end_ms') AS INTEGER), occurred_ms + 1) > ?
+                       ORDER BY occurred_ms""",
+                    (source_id, end_ms, start_ms),
+                ).fetchall()
+                for row in rows:
+                    try:
+                        payload = json.loads(row["payload_json"])
+                        event_start = int(payload.get("start_ms", row["occurred_ms"]))
+                        event_end = int(payload["end_ms"])
+                    except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+                        # Redact point-like PC events if their timestamp was erased.
+                        if not (start_ms <= int(row["occurred_ms"]) < end_ms):
+                            continue
+                        event_start = int(row["occurred_ms"])
+                        event_end = event_start + 1
+                        payload = {}
+
+                    if event_start >= end_ms or event_end <= start_ms:
+                        continue
+                    fragments = self._subtract_ranges(event_start, event_end, erasures)
+                    if fragments == [(event_start, event_end)]:
+                        continue
+
+                    ev = IngestEvent(
+                        event_id=row["event_id"],
+                        kind="pc.focus",
+                        occurred_ms=max(946684800001, int(row["occurred_ms"])),
+                        tz=row["tz"],
+                        source_seq=row["source_seq"],
+                        payload=(payload if "exe" in payload or "app_id" in payload else {"exe": "erased"}),
+                    )
+                    conn.execute(
+                        "DELETE FROM raw_events WHERE source_id=? AND event_id=?",
+                        (source_id, row["event_id"]),
+                    )
+                    self._store_pc_focus_fragments(
+                        conn,
+                        source_id,
+                        ev,
+                        fragments,
+                        now_ms,
+                        dirty_dates,
+                        original_digest=row["event_sha256"],
+                    )
+                    redacted_events += 1
+
+                sessions = conn.execute(
+                    """SELECT * FROM usage_sessions
+                       WHERE source_id=? AND device_kind='pc' AND start_ms < ? AND end_ms > ?
+                       ORDER BY start_ms""",
+                    (source_id, end_ms, start_ms),
+                ).fetchall()
+                for row in sessions:
+                    original_start, original_end = int(row["start_ms"]), int(row["end_ms"])
+                    fragments = self._subtract_ranges(original_start, original_end, erasures)
+                    if fragments == [(original_start, original_end)]:
+                        continue
+                    dirty_dates.add(row["local_date"])
+                    conn.execute("DELETE FROM usage_sessions WHERE id=?", (row["id"],))
+                    for fragment_start, fragment_end in fragments:
+                        local_date = ms_to_local_date(fragment_start, self.report_tz)
+                        conn.execute(
+                            """INSERT OR IGNORE INTO usage_sessions(
+                                event_id, local_date, device_kind, source_id, app_id, app_name,
+                                win_title, url_domain, start_ms, end_ms, duration_ms
+                            ) VALUES (?, ?, 'pc', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (
+                                row["event_id"],
+                                local_date,
+                                source_id,
+                                row["app_id"],
+                                row["app_name"],
+                                row["win_title"],
+                                row["url_domain"],
+                                fragment_start,
+                                fragment_end,
+                                fragment_end - fragment_start,
+                            ),
+                        )
+                    trimmed_sessions += 1
+
+                for local_date in sorted(dirty_dates):
+                    conn.execute(
+                        """INSERT INTO day_state(local_date,input_rev,built_rev,updated_ms)
+                           VALUES (?,1,0,?)
+                           ON CONFLICT(local_date) DO UPDATE SET
+                           input_rev=input_rev+1, updated_ms=excluded.updated_ms""",
+                        (local_date, now_ms),
+                    )
+                conn.execute("COMMIT;")
+                return {
+                    "ok": True,
+                    "source_id": source_id,
+                    "redacted_events": redacted_events,
+                    "trimmed_sessions": trimmed_sessions,
+                    "affected_dates": sorted(dirty_dates),
+                }
             except Exception:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK;")
@@ -539,6 +802,7 @@ class KnowMeDB:
                     start_ms,
                     end_ms,
                     dirty_dates,
+                    event_id=ev.event_id,
                 )
             elif "action" in p:
                 action = str(p["action"]).lower()
@@ -560,6 +824,7 @@ class KnowMeDB:
                                 open_row["resume_ms"],
                                 ev.occurred_ms,
                                 dirty_dates,
+                                event_id=ev.event_id,
                             )
                     conn.execute(
                         """INSERT INTO usage_open_states(
@@ -590,6 +855,7 @@ class KnowMeDB:
                                 open_row["resume_ms"],
                                 ev.occurred_ms,
                                 dirty_dates,
+                                event_id=ev.event_id,
                             )
                         conn.execute(
                             "DELETE FROM usage_open_states WHERE source_id=?", (source_id,)
@@ -613,6 +879,7 @@ class KnowMeDB:
                         open_row["resume_ms"],
                         ev.occurred_ms,
                         dirty_dates,
+                        event_id=ev.event_id,
                     )
                     conn.execute(
                         "DELETE FROM usage_open_states WHERE source_id=?", (source_id,)
@@ -648,29 +915,37 @@ class KnowMeDB:
         start_ms: int,
         end_ms: int,
         dirty_dates: Set[str],
+        event_id: Optional[str] = None,
     ) -> None:
-        for d_str, s_ms, e_ms in split_interval_by_local_days(
-            start_ms, end_ms, self.report_tz
-        ):
-            conn.execute(
-                """INSERT OR IGNORE INTO usage_sessions(
-                    local_date, device_kind, source_id, app_id, app_name,
-                    win_title, url_domain, start_ms, end_ms, duration_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    d_str,
-                    device_kind,
-                    source_id,
-                    app_id,
-                    app_name,
-                    win_title,
-                    url_domain,
-                    s_ms,
-                    e_ms,
-                    e_ms - s_ms,
-                ),
-            )
-            dirty_dates.add(d_str)
+        allowed = (
+            self._subtract_ranges(start_ms, end_ms, self._pc_erasure_ranges(conn, source_id))
+            if device_kind == "pc"
+            else [(start_ms, end_ms)]
+        )
+        for kept_start, kept_end in allowed:
+            for d_str, s_ms, e_ms in split_interval_by_local_days(
+                kept_start, kept_end, self.report_tz
+            ):
+                conn.execute(
+                    """INSERT OR IGNORE INTO usage_sessions(
+                        event_id, local_date, device_kind, source_id, app_id, app_name,
+                        win_title, url_domain, start_ms, end_ms, duration_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        event_id,
+                        d_str,
+                        device_kind,
+                        source_id,
+                        app_id,
+                        app_name,
+                        win_title,
+                        url_domain,
+                        s_ms,
+                        e_ms,
+                        e_ms - s_ms,
+                    ),
+                )
+                dirty_dates.add(d_str)
 
     def get_cursor(self, stream_key: str) -> Optional[str]:
         conn = self.connect()
@@ -1105,6 +1380,8 @@ class KnowMeDB:
 
             phone_timeline = [
                 {
+                    "event_id": u["event_id"],
+                    "source_id": u["source_id"],
                     "app_id": u["app_id"],
                     "app_name": u["app_name"] or u["app_id"],
                     "start_ms": int(u["start_ms"]),
@@ -1112,10 +1389,12 @@ class KnowMeDB:
                     "duration_ms": int(u["duration_ms"]),
                 }
                 for u in usage_rows
-                if u["device_kind"] == "phone" and int(u["duration_ms"]) >= 5000
+                if u["device_kind"] == "phone"
             ]
             pc_timeline = [
                 {
+                    "event_id": u["event_id"],
+                    "source_id": u["source_id"],
                     "app_id": u["app_id"],
                     "app_name": u["app_name"] or u["app_id"],
                     "win_title": u["win_title"],
@@ -1124,7 +1403,7 @@ class KnowMeDB:
                     "duration_ms": int(u["duration_ms"]),
                 }
                 for u in usage_rows
-                if u["device_kind"] == "pc" and int(u["duration_ms"]) >= 5000
+                if u["device_kind"] == "pc"
             ]
 
             sleep_list = []

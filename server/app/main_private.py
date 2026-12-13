@@ -52,6 +52,12 @@ class JournalSaveReq(BaseModel):
     handwritten: str = ""
 
 
+class PcUsageEraseReq(BaseModel):
+    device_token: str
+    start_ms: int
+    end_ms: int
+
+
 def _extract_private_token(request: Request) -> str:
     auth = request.headers.get("Authorization", "")
     if auth.lower().startswith("bearer "):
@@ -281,6 +287,39 @@ def create_private_app(
             enable_grasproad=cfg.amap_enable_grasproad,
         )
         return {"ok": True, "published": published, "day": store.get_day_view(local_date)}
+
+    @app.post("/api/v1/pc/erase", dependencies=[Depends(require_private_auth)])
+    def erase_pc_usage(body: PcUsageEraseReq) -> Dict[str, Any]:
+        if body.end_ms <= body.start_ms:
+            raise HTTPException(status_code=400, detail="end_ms must be greater than start_ms")
+        source_id = cfg.resolve_write_source(body.device_token.strip())
+        if not source_id:
+            raise HTTPException(status_code=403, detail="Invalid device token")
+        # A privacy request must identify one physical source unambiguously.
+        if sum(1 for mapped_source in cfg.token_to_source.values() if mapped_source == source_id) != 1:
+            raise HTTPException(status_code=409, detail="Device token is not uniquely bound to a source")
+
+        try:
+            result = store.erase_pc_usage_range(source_id, body.start_ms, body.end_ms)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        refreshed: List[str] = []
+        refresh_errors: List[str] = []
+        for local_date in result["affected_dates"]:
+            try:
+                # Usage totals are read live from SQLite. Refresh the auto block
+                # from that view while the merge helper preserves handwritten text.
+                day_data = store.get_day_view(local_date)
+                write_journal_file_safely(
+                    cfg.data_dir / "journals", local_date, day_data, tz_name=cfg.report_tz
+                )
+                refreshed.append(local_date)
+            except Exception:
+                refresh_errors.append(local_date)
+        result["journals_refreshed"] = refreshed
+        result["journal_refresh_errors"] = refresh_errors
+        return result
 
     @app.post("/api/v1/legacy/sync", dependencies=[Depends(require_private_auth)])
     def manual_legacy_sync() -> Dict[str, Any]:

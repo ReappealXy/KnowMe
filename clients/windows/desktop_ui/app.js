@@ -10,6 +10,10 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
+  function localDateString(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  }
+
   function fmtHm(ms) {
     if (!ms) return "--:--";
     const d = new Date(ms);
@@ -92,7 +96,7 @@
     let lastPaused = false;
     async function tickHud() {
       try {
-        const st = await jget("/api/local/state");
+        const st = await jget("/api/local/state?hud=1");
         lastPaused = !!st.paused;
         const dot = document.getElementById("hudPulseDot");
         const lbl = document.getElementById("hudStateLabel");
@@ -103,13 +107,16 @@
           document.getElementById("hudPauseTxt").textContent = "恢复记录";
         } else {
           dot.className = "pulse-dot is-live";
-          lbl.textContent = st.state_code === "active" ? "正在记录电脑专注" : st.state_label;
+          lbl.textContent = st.media_active ? "影音保活中 · 正在记录" : (st.state_label || "正在等待活动");
           document.getElementById("hudPauseTxt").textContent = "暂停 30m";
         }
 
         document.getElementById("hudTodayTotal").textContent = fmtDurMs(st.today_total_ms);
         document.getElementById("hudSwitches").textContent = `切换 ${st.switches_today || 0} 次`;
-        document.getElementById("hudQueueInfo").textContent = `待传 ${st.queue_depth || 0} 条 · ${st.last_sync_ok || ""}`;
+        const remoteEraseCount = Number(st.pending_remote_erases || 0);
+        document.getElementById("hudQueueInfo").textContent = remoteEraseCount
+          ? `待传 ${st.queue_depth || 0} 条 · 待远程擦除 ${remoteEraseCount}`
+          : `待传 ${st.queue_depth || 0} 条 · ${st.last_sync_ok || ""}`;
 
         if (st.cur_app) {
           document.getElementById("hudCurIcon").src = st.cur_app.fav_icon || iconUrl(st.cur_app.exe, st.cur_app.app_name);
@@ -124,7 +131,7 @@
           document.getElementById("hudCurTitle").textContent = "操作任意软件后自动恢复计时";
         }
 
-        const remainPct = Math.max(0, Math.min(100, (1 - (st.idle_s || 0) / (st.idle_cutoff_s || 300)) * 100));
+        const remainPct = st.media_active ? 100 : Math.max(0, Math.min(100, (1 - (st.idle_s || 0) / (st.idle_cutoff_s || 300)) * 100));
         document.getElementById("hudIdleFill").style.width = `${st.paused ? 0 : remainPct}%`;
 
         const apps = st.top_apps_short || [];
@@ -188,6 +195,7 @@
     tab: "overview",
     date: todayStr(),
     tlRange: [0, 24],
+    tlLock: null,
     hourlyFilter: "all",
     openHours: new Set(),
     screenDev: "pc",
@@ -220,6 +228,25 @@
   const shellEl = document.getElementById("mainApp");
   const datePicker = document.getElementById("datePicker");
   datePicker.value = state.date;
+  let followingToday = true;
+
+  function setSelectedDate(nextDate, shouldRefresh = true) {
+    if (!nextDate) return;
+    followingToday = nextDate === todayStr();
+    if (nextDate === state.date) {
+      if (shouldRefresh) refreshAllData();
+      return;
+    }
+    if (state.tab === "journal") saveJournalDraftFor(state.date);
+    state.date = nextDate;
+    datePicker.value = nextDate;
+    state.openHours.clear();
+    state.tlLock = null;
+    if (shouldRefresh) {
+      refreshAllData();
+      if (state.tab === "journal") loadJournalStudio();
+    }
+  }
 
   if (localStorage.getItem("knowme_rail_collapsed") === "1") {
     shellEl.classList.add("is-collapsed");
@@ -352,10 +379,7 @@
     state.dateRollDir = delta >= 0 ? 1 : -1;
     const dt = new Date(state.date + "T12:00:00");
     dt.setDate(dt.getDate() + delta);
-    state.date = dt.toISOString().slice(0, 10);
-    datePicker.value = state.date;
-    state.openHours.clear();
-    refreshAllData();
+    setSelectedDate(localDateString(dt));
   }
 
   document.getElementById("btnPrevDay").addEventListener("click", () => shiftDate(-1));
@@ -365,24 +389,17 @@
     dt.setDate(dt.getDate() - 1);
     const nextD = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
     state.dateRollDir = nextD >= state.date ? 1 : -1;
-    state.date = nextD;
-    datePicker.value = state.date;
-    state.openHours.clear();
-    refreshAllData();
+    setSelectedDate(nextD);
   });
   document.getElementById("btnToday").addEventListener("click", () => {
     const nextD = todayStr();
     state.dateRollDir = nextD >= state.date ? 1 : -1;
-    state.date = nextD;
-    datePicker.value = state.date;
-    refreshAllData();
+    setSelectedDate(nextD);
   });
   datePicker.addEventListener("change", () => {
     if (datePicker.value) {
       state.dateRollDir = datePicker.value >= state.date ? 1 : -1;
-      state.date = datePicker.value;
-      state.openHours.clear();
-      refreshAllData();
+      setSelectedDate(datePicker.value);
     }
   });
 
@@ -393,6 +410,9 @@
     } else if (e.key === "Escape" && !document.getElementById("cmdPaletteOverlay").hidden) {
       e.preventDefault();
       closeCmdPalette();
+    } else if (e.key === "Escape" && state.tab === "overview" && state.tlLock && !(e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName))) {
+      e.preventDefault();
+      clearTimelineLock();
     } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
       e.preventDefault();
       toggleSidebar();
@@ -435,17 +455,20 @@
       syncMaxButtonIcon(!!st.is_maximized);
 
       if (st.pending_nav) {
+        const journalDateChanged = !!(st.pending_nav.date && st.pending_nav.date !== state.date);
         if (st.pending_nav.date) {
-          state.date = st.pending_nav.date;
-          datePicker.value = state.date;
+          setSelectedDate(st.pending_nav.date, false);
         }
         if (st.pending_nav.tab) switchTab(st.pending_nav.tab);
         if (st.pending_nav.toast) toast(st.pending_nav.toast);
         refreshAllData();
+        if (!st.pending_nav.tab && journalDateChanged && state.tab === "journal") loadJournalStudio();
       }
 
       const pDot = document.getElementById("topPulseDot");
       const btnPause = document.getElementById("btnQuickPause");
+      const mediaBadge = document.getElementById("topMediaBadge");
+      if (mediaBadge) mediaBadge.hidden = !st.media_active;
       if (st.paused) {
         pDot.className = "pulse-dot is-paused";
         const rm = Math.max(1, Math.ceil((st.paused_rem_s || 0) / 60));
@@ -474,8 +497,14 @@
       }
 
       // Circular SVG idle countdown ring (circumference 56.55)
-      const ratio = st.paused ? 1 : Math.min(1, (st.idle_s || 0) / (st.idle_cutoff_s || 300));
+      const ratio = st.paused || st.media_active ? 0 : Math.min(1, (st.idle_s || 0) / (st.idle_cutoff_s || 300));
       document.getElementById("topIdleCircle").setAttribute("stroke-dashoffset", (ratio * 56.55).toFixed(2));
+      const remoteEraseNote = document.getElementById("pendingRemoteEraseNote");
+      if (remoteEraseNote) {
+        const pending = Number(st.pending_remote_erases || 0);
+        remoteEraseNote.hidden = pending <= 0;
+        remoteEraseNote.textContent = pending > 0 ? `有 ${pending} 项远程擦除等待服务器确认，联网后会继续处理。` : "";
+      }
 
       if (st.browser_ext) {
         const extBadge = document.getElementById("browserExtBadge");
@@ -605,16 +634,33 @@
 
     const t = rd.totals || {};
     const hs = rd.health_summary || {};
-    const effectivePcMs = Math.max(pcMs, t.pc_active_ms || 0);
-    const unionMs = Math.max(t.combined_screen_union_ms || 0, effectivePcMs);
+    const remoteScreen = rd.screen_usage || {};
+    const phoneTimeline = remoteScreen.phone_timeline || [];
+    const pcTimeline = getMergedPcTimeline();
+    const dayBounds = window.KnowMeData
+      ? window.KnowMeData.zonedDayBounds(state.date, rd.tz || Intl.DateTimeFormat().resolvedOptions().timeZone)
+      : { start_ms: new Date(`${state.date}T00:00:00`).getTime(), end_ms: new Date(`${state.date}T00:00:00`).getTime() + 86400000 };
+    const dayStart = dayBounds.start_ms;
+    const dayEnd = dayBounds.end_ms;
+    const localPcUnion = window.KnowMeData ? window.KnowMeData.intervalUnionMs(pcTimeline, dayStart, dayEnd) : 0;
+    const effectivePcMs = Math.max(pcMs, t.pc_active_ms || 0, localPcUnion);
+    const calculatedUnion = window.KnowMeData
+      ? window.KnowMeData.intervalUnionMs([...phoneTimeline, ...pcTimeline], dayStart, dayEnd)
+      : 0;
+    const unionMs = Math.max(t.combined_screen_union_ms || 0, calculatedUnion, effectivePcMs);
 
     setRollMetric("roScreenUnion", fmtDurMs(unionMs));
     document.getElementById("roScreenSub").textContent = `手机 ${fmtDurMs(t.phone_active_ms)} · 电脑 ${fmtDurMs(effectivePcMs)}`;
 
     setRollMetric("roSpatial", `${((t.trip_distance_m || 0) / 1000).toFixed(2)} km`);
-    document.getElementById("roSpatialSub").textContent = `${t.stays_count || 0} 处停留 · ${t.valid_location_points || 0} 个定位点`;
+    const mergedStaysForKpi = mergeSpatialForTimeline(rd.spatial_segments || []).filter(isSpatialStop);
+    const stayKpiTxt =
+      mergedStaysForKpi.length === 1 && mergedStaysForKpi[0].place_name
+        ? `常驻 ${mergedStaysForKpi[0].place_name}`
+        : `${mergedStaysForKpi.length || t.stays_count || 0} 处停留`;
+    document.getElementById("roSpatialSub").textContent = `${stayKpiTxt} · ${t.valid_location_points || 0} 个定位点`;
 
-    const sleeps = rd.sleep || [];
+    const sleeps = cleanSleepRecords(rd.sleep || []);
     const totalSleepMin = sleeps.reduce((a, s) => a + (s.total_min || 0), 0);
     const mainSleep = sleeps.find((s) => !s.is_nap) || sleeps[0];
     if (totalSleepMin > 0 && mainSleep) {
@@ -632,14 +678,680 @@
       `心率 ${hs.hr_latest ?? hs.hr_avg ?? "--"} · 压力 ${hs.stress_latest ?? hs.stress_avg ?? "--"} · 血氧 ${hs.spo2_latest ?? hs.spo2_avg ?? "--"}%`;
   }
 
-  // ── 24-Hour Multi-Track Interactive Laser Time-Scrubber ──────────────────
-  let scrubberModel = { dStart: 0, wStart: 0, wSpan: 86400000, tracks: [], hrSeries: [], stressSeries: [] };
+  // ── 24-Hour Multi-Track Timeline, Summaries, Inspector & Storyline ────────
+  let scrubberModel = {
+    dStart: 0,
+    wStart: 0,
+    wEnd: 86400000,
+    wSpan: 86400000,
+    tracks: [],
+    sleeps: [],
+    mergedSpatial: [],
+    pcTl: [],
+    phoneTl: [],
+    workouts: [],
+    hrSeries: [],
+    stressSeries: [],
+    scopeLabel: "全天 24h",
+    chapters: [],
+  };
+
+  const JUMP_LABELS = {
+    screen: "打开屏幕深潜",
+    map: "打开足迹地图",
+    health: "打开运动与体征",
+  };
+
+  function cleanSleepRecords(rawSleeps) {
+    const arr = Array.isArray(rawSleeps) ? rawSleeps : [];
+    const mains = arr.filter((s) => s && !s.is_nap && Number(s.wake_ms) > Number(s.bed_ms) && Number(s.total_min || 0) >= 10);
+    return arr.filter((s) => {
+      if (!s) return false;
+      const bed = Number(s.bed_ms || 0);
+      const wake = Number(s.wake_ms || 0);
+      const mins = Number(s.total_min || Math.round((wake - bed) / 60000));
+      if (wake <= bed || mins <= 0) return false;
+      if (!s.is_nap) return mins >= 10 || mains.length === 0;
+      if (mins < 10 || (wake - bed) < 10 * 60000) return false;
+      const nestedInMain = mains.some((m) => bed >= Number(m.bed_ms) - 300000 && wake <= Number(m.wake_ms) + 300000);
+      return !nestedInMain;
+    });
+  }
+
+  function haversineMeters(lat1, lon1, lat2, lon2) {
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const R = 6371000;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function isSpatialStop(seg) {
+    return !!seg && (seg.seg_type === "stay" || seg.seg_type === "brief_stop");
+  }
+
+  function isSameSpatialPlace(a, b) {
+    if (!isSpatialStop(a) || !isSpatialStop(b)) return false;
+    if (a.place_id != null && b.place_id != null && a.place_id === b.place_id) return true;
+    const na = (a.place_name || "").trim();
+    const nb = (b.place_name || "").trim();
+    if (na && nb && na === nb) return true;
+    if (a.center_lat != null && a.center_lon != null && b.center_lat != null && b.center_lon != null) {
+      return haversineMeters(a.center_lat, a.center_lon, b.center_lat, b.center_lon) <= 220;
+    }
+    return false;
+  }
+
+  function mergeSpatialForTimeline(rawSegs) {
+    return window.KnowMeData
+      ? window.KnowMeData.mergeSpatialForTimeline(rawSegs)
+      : (Array.isArray(rawSegs) ? rawSegs : []);
+  }
+
+  const PHONE_PKG_ALIAS = {
+    "com.alibaba.wireless": "阿里巴巴",
+    "com.xunmeng.pinduoduo": "拼多多",
+    "com.tencent.mm": "微信",
+    "com.taobao.taobao": "淘宝",
+    "com.ss.android.ugc.aweme": "抖音",
+    "tv.danmaku.bili": "哔哩哔哩",
+    "com.xingin.xhs": "小红书",
+    "com.eg.android.AlipayGphone": "支付宝",
+  };
+
+  const PHONE_AMBIENT_NOISE = new Set([
+    "背屏",
+    "com.xiaomi.subscreencenter",
+    "系统桌面",
+    "com.miui.home",
+    "系统界面",
+    "com.android.systemui",
+    "com.tiny.type",
+    "输入法",
+    "KnowMe 知我",
+    "KnowMe",
+  ]);
+
+  function friendlyAppLabel(u, isShort) {
+    const rawName = (u.app_name || u.exe || "活跃应用").trim();
+    const mapped = PHONE_PKG_ALIAS[rawName] || PHONE_PKG_ALIAS[u.app_id] || rawName;
+    if (u.url_domain) {
+      return isShort ? u.url_domain : `${mapped} (${u.url_domain})`;
+    }
+    return mapped;
+  }
+
+  function sortFeaturedApps(entries, preferUserApps) {
+    const sorted = [...entries].sort((a, b) => b[1] - a[1]);
+    if (!preferUserApps) return sorted;
+    const userFacing = sorted.filter(([name]) => !PHONE_AMBIENT_NOISE.has(name));
+    return userFacing.length ? [...userFacing, ...sorted.filter(([name]) => PHONE_AMBIENT_NOISE.has(name))] : sorted;
+  }
+
+  function clusterUsageForTimeline(rawSessions, maxGapMs, kind) {
+    const sorted = (Array.isArray(rawSessions) ? rawSessions : [])
+      .filter((u) => u && Number(u.end_ms) > Number(u.start_ms))
+      .sort((a, b) => a.start_ms - b.start_ms);
+
+    const clusters = [];
+    for (const u of sorted) {
+      const s = Number(u.start_ms);
+      const e = Number(u.end_ms);
+      const dur = Math.max(0, Number(u.duration_ms != null ? u.duration_ms : (e - s)));
+      if (dur <= 0 && e <= s) continue;
+      const fullApp = friendlyAppLabel(u, false);
+      const shortApp = friendlyAppLabel(u, true);
+
+      const last = clusters[clusters.length - 1];
+      if (last && s - last.e <= maxGapMs) {
+        last.e = Math.max(last.e, e);
+        last.activeMs += dur;
+        last.count += 1;
+        last.appsMap.set(fullApp, (last.appsMap.get(fullApp) || 0) + dur);
+        last.shortMap.set(shortApp, (last.shortMap.get(shortApp) || 0) + dur);
+      } else {
+        const appsMap = new Map([[fullApp, dur]]);
+        const shortMap = new Map([[shortApp, dur]]);
+        clusters.push({
+          s,
+          e,
+          activeMs: dur,
+          count: 1,
+          appsMap,
+          shortMap,
+        });
+      }
+    }
+
+    const isPhone = kind === "phone";
+    return clusters.map((c, idx) => {
+      const topApps = sortFeaturedApps(c.appsMap.entries(), isPhone);
+      const topShort = sortFeaturedApps(c.shortMap.entries(), isPhone);
+      const leadShort = topShort[0] ? topShort[0][0] : "专注";
+      const leadFull = topApps[0] ? topApps[0][0] : "专注";
+      const extraCount = Math.max(0, topApps.length - 1);
+      const durTxt = fmtDurMs(c.activeMs);
+      const detailBreakdown = topApps
+        .slice(0, 3)
+        .map(([n, ms]) => `${n} ${fmtDurMs(ms)}`)
+        .join(" · ");
+      return {
+        id: `${kind}-cl-${idx}-${c.s}`,
+        s: c.s,
+        e: c.e,
+        activeMs: c.activeMs,
+        cls: kind === "pc" ? "c-pc" : "c-phone",
+        screenDev: kind,
+        inlineFull: `${leadShort}${extraCount > 0 ? ` 等${topApps.length}项` : ""} · ${durTxt}`,
+        inlineShort: `${leadShort} · ${durTxt}`,
+        inlineTiny: leadShort,
+        durLabel: durTxt,
+        title: `${kind === "pc" ? "电脑专注簇" : "手机使用簇"} (${durTxt})`,
+        text: `${detailBreakdown || `${leadFull} ${durTxt}`}`,
+      };
+    });
+  }
+
+  function overlapSpanMs(s, e, ws, we) {
+    return Math.max(0, Math.min(Number(e || 0), we) - Math.max(Number(s || 0), ws));
+  }
+
+  function summarizeUsageInWindow(rawSessions, ws, we, preferUserApps = false) {
+    let totalMs = 0;
+    const byApp = new Map();
+    const byShort = new Map();
+    for (const u of rawSessions || []) {
+      if (!u || u.end_ms <= u.start_ms) continue;
+      const ov = overlapSpanMs(u.start_ms, u.end_ms, ws, we);
+      if (ov <= 0) continue;
+      const span = Math.max(1, u.end_ms - u.start_ms);
+      const rawDur = u.duration_ms != null ? Number(u.duration_ms) : span;
+      const partMs = rawDur * (ov / span);
+      totalMs += partMs;
+      const fullApp = friendlyAppLabel(u, false);
+      const shortApp = friendlyAppLabel(u, true);
+      byApp.set(fullApp, (byApp.get(fullApp) || 0) + partMs);
+      byShort.set(shortApp, (byShort.get(shortApp) || 0) + partMs);
+    }
+    const topApps = sortFeaturedApps(byApp.entries(), preferUserApps);
+    const topShort = sortFeaturedApps(byShort.entries(), preferUserApps);
+    return { totalMs: Math.round(totalMs), topApps, topShort };
+  }
+
+  function summarizeSpatialInWindow(mergedSpatial, ws, we) {
+    const placeMap = new Map();
+    let tripDistM = 0;
+    let tripCount = 0;
+    for (const seg of mergedSpatial || []) {
+      const ov = overlapSpanMs(seg.start_ms, seg.end_ms, ws, we);
+      if (ov <= 0) continue;
+      if (seg.seg_type === "trip") {
+        const span = Math.max(1, seg.end_ms - seg.start_ms);
+        tripDistM += (Number(seg.distance_m) || 0) * (ov / span);
+        tripCount += 1;
+      } else if (isSpatialStop(seg)) {
+        const pname = (seg.place_name || "未命名停留点").trim();
+        placeMap.set(pname, (placeMap.get(pname) || 0) + ov);
+      }
+    }
+    const places = [...placeMap.entries()].sort((a, b) => b[1] - a[1]);
+    return { places, tripDistM, tripCount };
+  }
+
+  function summarizeSleepInWindow(sleeps, ws, we) {
+    let totalMs = 0;
+    let firstBed = null;
+    let lastWake = null;
+    let deepMin = 0;
+    let lightMin = 0;
+    let remMin = 0;
+    for (const s of sleeps || []) {
+      const ov = overlapSpanMs(s.bed_ms, s.wake_ms, ws, we);
+      if (ov <= 0) continue;
+      const span = Math.max(1, s.wake_ms - s.bed_ms);
+      const exactMs = s.total_min ? s.total_min * 60000 : span;
+      const ratio = s.bed_ms >= ws && s.wake_ms <= we ? 1 : ov / span;
+      totalMs += exactMs * ratio;
+      deepMin += Math.round((s.deep_min || 0) * ratio);
+      lightMin += Math.round((s.light_min || 0) * ratio);
+      remMin += Math.round((s.rem_min || 0) * ratio);
+      if (firstBed == null || s.bed_ms < firstBed) firstBed = s.bed_ms;
+      if (lastWake == null || s.wake_ms > lastWake) lastWake = s.wake_ms;
+    }
+    return { totalMs: Math.round(totalMs), firstBed, lastWake, deepMin, lightMin, remMin };
+  }
+
+  function summarizeHrInWindow(hrSeries, ws, we) {
+    let sum = 0;
+    let cnt = 0;
+    let minHr = Infinity;
+    let maxHr = -Infinity;
+    for (const pt of hrSeries || []) {
+      const ts = pt[0];
+      const val = pt[1];
+      if (ts >= ws && ts <= we && val != null) {
+        sum += val;
+        cnt += 1;
+        if (val < minHr) minHr = val;
+        if (val > maxHr) maxHr = val;
+      }
+    }
+    return cnt > 0 ? { avg: Math.round(sum / cnt), min: minHr, max: maxHr, count: cnt } : null;
+  }
+
+  function periodPrefixOfMs(ms, d0) {
+    const hr = (ms - d0) / 3600000;
+    if (hr < 5.5) return "深夜";
+    if (hr < 8.5) return "清晨";
+    if (hr < 12) return "上午";
+    if (hr < 14) return "午间";
+    if (hr < 18) return "午后";
+    return "晚间";
+  }
+
+  function buildStoryChapters(d0, sleeps, mergedSpatial, pcTl, phoneTl, workouts, hrSeries) {
+    const dEnd = d0 + 86400000;
+    let maxSeen = d0;
+    const bump = (ms) => {
+      if (ms && ms > maxSeen) maxSeen = Math.min(dEnd, ms);
+    };
+    sleeps.forEach((s) => bump(s.wake_ms));
+    mergedSpatial.forEach((s) => bump(s.end_ms));
+    pcTl.forEach((u) => bump(u.end_ms));
+    phoneTl.forEach((u) => bump(u.end_ms));
+    workouts.forEach((w) => bump(w.end_ms));
+    if (state.date === todayStr()) bump(Date.now());
+    if (maxSeen <= d0 + 60000) return [];
+
+    // Find earliest active data start so we don't start at 00:00 if nothing happened until later
+    let minSeen = maxSeen;
+    const lower = (ms) => {
+      if (ms && ms < minSeen) minSeen = Math.max(d0, ms);
+    };
+    sleeps.forEach((s) => lower(s.bed_ms));
+    mergedSpatial.forEach((s) => lower(s.start_ms));
+    pcTl.forEach((u) => lower(u.start_ms));
+    phoneTl.forEach((u) => lower(u.start_ms));
+    workouts.forEach((w) => lower(w.start_ms));
+    if (minSeen - d0 <= 45 * 60000) minSeen = d0;
+
+    // Anchor structural events: Sleep, Workouts, Significant Trips
+    const anchors = [];
+    sleeps.forEach((s) => {
+      const cs = Math.max(d0, s.bed_ms);
+      const ce = Math.min(dEnd, s.wake_ms);
+      if (ce - cs >= 10 * 60000) {
+        anchors.push({ s: cs, e: ce, kind: "sleep", ref: s });
+      }
+    });
+    workouts.forEach((w) => {
+      const cs = Math.max(d0, w.start_ms);
+      const ce = Math.min(dEnd, w.end_ms);
+      if (ce - cs >= 5 * 60000 && !anchors.some((a) => overlapSpanMs(cs, ce, a.s, a.e) > 0)) {
+        anchors.push({ s: cs, e: ce, kind: "sport", ref: w });
+      }
+    });
+    mergedSpatial.forEach((seg) => {
+      if (seg.seg_type !== "trip") return;
+      const cs = Math.max(d0, seg.start_ms);
+      const ce = Math.min(dEnd, seg.end_ms);
+      if (
+        (ce - cs >= 8 * 60000 || (seg.distance_m || 0) >= 600) &&
+        !anchors.some((a) => overlapSpanMs(cs, ce, a.s, a.e) > 0)
+      ) {
+        anchors.push({ s: cs, e: ce, kind: "trip", ref: seg });
+      }
+    });
+    anchors.sort((a, b) => a.s - b.s);
+
+    // Fill awake intervals around anchors and split long awake windows on natural 06:00 / 12:00 / 18:00 boundaries
+    const rawSlices = [];
+    let cursor = minSeen;
+    const pushAwakeWindow = (ws, we) => {
+      if (we - ws < 8 * 60000) return;
+      const cuts = [d0 + 6 * 3600000, d0 + 12 * 3600000, d0 + 18 * 3600000];
+      let segStart = ws;
+      for (const cut of cuts) {
+        if (cut > segStart + 75 * 60000 && we - cut >= 75 * 60000 && we - segStart > 4.2 * 3600000) {
+          rawSlices.push({ s: segStart, e: cut, kind: "awake" });
+          segStart = cut;
+        }
+      }
+      rawSlices.push({ s: segStart, e: we, kind: "awake" });
+    };
+
+    for (const a of anchors) {
+      if (a.s > cursor) pushAwakeWindow(cursor, a.s);
+      rawSlices.push(a);
+      cursor = Math.max(cursor, a.e);
+    }
+    if (maxSeen > cursor) pushAwakeWindow(cursor, maxSeen);
+
+    // Enrich each slice with real track facts and drop empty filler slices
+    const chapters = [];
+    rawSlices.forEach((sl, idx) => {
+      const pc = summarizeUsageInWindow(pcTl, sl.s, sl.e, false);
+      const ph = summarizeUsageInWindow(phoneTl, sl.s, sl.e, true);
+      const sp = summarizeSpatialInWindow(mergedSpatial, sl.s, sl.e);
+      const hr = summarizeHrInWindow(hrSeries, sl.s, sl.e);
+      const topPlace = sp.places[0] ? sp.places[0][0] : "";
+
+      if (sl.kind === "sleep") {
+        const s = sl.ref;
+        const durMs = (s.total_min ? s.total_min * 60000 : (sl.e - sl.s));
+        chapters.push({
+          id: `chap-${idx}-${sl.s}`,
+          s: sl.s,
+          e: sl.e,
+          dotCls: s.is_nap ? "c-sleep-rem" : "c-sleep",
+          jumpTab: "health",
+          title: s.is_nap ? "午间小憩" : "夜间睡眠",
+          badge: fmtDurMs(durMs),
+          line1: `深睡 ${s.deep_min || 0}m · 浅睡 ${s.light_min || 0}m · REM ${s.rem_min || 0}m`,
+          line2: [topPlace, hr ? `均心率 ${hr.avg} bpm` : ""].filter(Boolean).join(" · ") || "手环睡眠分期已同步",
+        });
+        return;
+      }
+
+      if (sl.kind === "sport") {
+        const w = sl.ref;
+        chapters.push({
+          id: `chap-${idx}-${sl.s}`,
+          s: sl.s,
+          e: sl.e,
+          dotCls: "c-sport",
+          jumpTab: "health",
+          title: w.sport_name || "专项运动",
+          badge: `${Math.round(w.calories_kcal || 0)} kcal`,
+          line1: `运动时长 ${fmtDurMs(sl.e - sl.s)}${w.avg_hr ? ` · 均心率 ${w.avg_hr} bpm` : ""}`,
+          line2: topPlace || "运动体征已记录",
+        });
+        return;
+      }
+
+      if (sl.kind === "trip") {
+        const seg = sl.ref;
+        const km = ((seg.distance_m || 0) / 1000).toFixed(2);
+        chapters.push({
+          id: `chap-${idx}-${sl.s}`,
+          s: sl.s,
+          e: sl.e,
+          dotCls: "c-trip",
+          jumpTab: "map",
+          title: "外出移动行程",
+          badge: `${km} km`,
+          line1: `行程耗时 ${fmtDurMs(sl.e - sl.s)}${hr ? ` · 心率 ${hr.avg} bpm` : ""}`,
+          line2: pc.totalMs > 0 || ph.totalMs > 0
+            ? `途中使用 ${ph.topShort[0] ? ph.topShort[0][0] : (pc.topShort[0] ? pc.topShort[0][0] : "屏幕")}`
+            : "点击锁定并在足迹地图回放轨迹",
+        });
+        return;
+      }
+
+      // Awake window
+      if (pc.totalMs < 30000 && ph.totalMs < 30000 && !topPlace && (sl.e - sl.s) < 25 * 60000) {
+        return;
+      }
+      const pfx = periodPrefixOfMs(sl.s + (sl.e - sl.s) * 0.35, d0);
+      let title = `${pfx}日常活动`;
+      let dotCls = "c-stay";
+      let jumpTab = "map";
+      let screenDev = null;
+      let badge = fmtDurMs(sl.e - sl.s);
+
+      if (pc.totalMs >= 12 * 60000 && pc.totalMs >= ph.totalMs) {
+        title = `${pfx}电脑专注`;
+        dotCls = "c-pc";
+        jumpTab = "screen";
+        screenDev = "pc";
+        badge = `电脑 ${fmtDurMs(pc.totalMs)}`;
+      } else if (ph.totalMs >= 10 * 60000) {
+        title = `${pfx}手机活跃`;
+        dotCls = "c-phone";
+        jumpTab = "screen";
+        screenDev = "phone";
+        badge = `手机 ${fmtDurMs(ph.totalMs)}`;
+      } else if (pc.totalMs > 0) {
+        dotCls = "c-pc";
+        jumpTab = "screen";
+        screenDev = "pc";
+        badge = `电脑 ${fmtDurMs(pc.totalMs)}`;
+      } else if (ph.totalMs > 0) {
+        dotCls = "c-phone";
+        jumpTab = "screen";
+        screenDev = "phone";
+        badge = `手机 ${fmtDurMs(ph.totalMs)}`;
+      } else if (topPlace) {
+        title = `${pfx}停留 · ${topPlace}`;
+      }
+
+      const line1Parts = [];
+      if (topPlace) line1Parts.push(topPlace);
+      if (sp.tripDistM >= 250) line1Parts.push(`移动 ${(sp.tripDistM / 1000).toFixed(1)} km`);
+      if (hr) line1Parts.push(`心率 ${hr.avg} bpm`);
+      const line1 = line1Parts.join(" · ") || "在位活跃时段";
+
+      const screenParts = [];
+      if (pc.totalMs >= 15000) {
+        const pcNames = pc.topShort.slice(0, 2).map(([n]) => n).join(" / ");
+        screenParts.push(`电脑 ${fmtDurMs(pc.totalMs)}${pcNames ? ` (${pcNames})` : ""}`);
+      }
+      if (ph.totalMs >= 15000) {
+        const phNames = ph.topShort.slice(0, 2).map(([n]) => n).join(" / ");
+        screenParts.push(`手机 ${fmtDurMs(ph.totalMs)}${phNames ? ` (${phNames})` : ""}`);
+      }
+      const line2 = screenParts.join(" · ") || "该时段无屏幕操作记录";
+
+      chapters.push({
+        id: `chap-${idx}-${sl.s}`,
+        s: sl.s,
+        e: sl.e,
+        dotCls,
+        jumpTab,
+        screenDev,
+        title,
+        badge,
+        line1,
+        line2,
+      });
+    });
+
+    return chapters.slice(0, 6);
+  }
+
+  function getScrubberLaneMetrics() {
+    const stage = document.getElementById("scrubberStage");
+    const firstLane = stage ? stage.querySelector(".t-lane") : null;
+    if (!stage) return { leftOffset: 80, laneW: 500, stageRect: { left: 0, width: 760 } };
+    const stageRect = stage.getBoundingClientRect();
+    if (!firstLane) {
+      return { leftOffset: 80, laneW: Math.max(10, stageRect.width - 268), stageRect };
+    }
+    const laneRect = firstLane.getBoundingClientRect();
+    return {
+      leftOffset: laneRect.left - stageRect.left,
+      laneW: Math.max(10, laneRect.width),
+      stageRect,
+    };
+  }
+
+  function syncScrubberLockBand() {
+    const band = document.getElementById("scrubberLockBand");
+    if (!band) return;
+    const lock = state.tlLock;
+    const wStart = scrubberModel.wStart;
+    const wEnd = scrubberModel.wEnd;
+    if (!lock || lock.e <= wStart || lock.s >= wEnd) {
+      band.hidden = true;
+      return;
+    }
+    const { leftOffset, laneW } = getScrubberLaneMetrics();
+    const sClamp = Math.max(wStart, lock.s);
+    const eClamp = Math.min(wEnd, lock.e);
+    const lRatio = (sClamp - wStart) / scrubberModel.wSpan;
+    const rRatio = (eClamp - wStart) / scrubberModel.wSpan;
+    const pxL = leftOffset + lRatio * laneW;
+    const pxW = Math.max(4, (rRatio - lRatio) * laneW);
+    band.style.left = `${pxL.toFixed(2)}px`;
+    band.style.width = `${pxW.toFixed(2)}px`;
+    band.hidden = false;
+  }
+
+  function buildDigestChipsForWindow(ws, we) {
+    const chips = [];
+    const isFullDay = ws <= scrubberModel.dStart && we >= scrubberModel.dStart + 86400000;
+    const rdTotals = (state.remoteDay && state.remoteDay.totals) || {};
+    const sl = summarizeSleepInWindow(scrubberModel.sleeps, ws, we);
+    const sp = summarizeSpatialInWindow(scrubberModel.mergedSpatial, ws, we);
+    const pc = summarizeUsageInWindow(scrubberModel.pcTl, ws, we, false);
+    const ph = summarizeUsageInWindow(scrubberModel.phoneTl, ws, we, true);
+    const hr = summarizeHrInWindow(scrubberModel.hrSeries, ws, we);
+    const pcDisplayMs = isFullDay
+      ? Math.max(pc.totalMs, (state.pcDay && state.pcDay.total_ms) || 0, rdTotals.pc_active_ms || 0)
+      : pc.totalMs;
+    const phDisplayMs = isFullDay
+      ? Math.max(ph.totalMs, rdTotals.phone_active_ms || 0)
+      : ph.totalMs;
+
+    if (sl.totalMs >= 60000) {
+      const stageTxt = sl.deepMin || sl.remMin ? ` (深${sl.deepMin}m / REM ${sl.remMin}m)` : "";
+      chips.push(`<span class="si-chip"><i class="lg-dot c-sleep"></i><b>睡眠</b>${fmtDurMs(sl.totalMs)}${esc(stageTxt)}</span>`);
+    }
+    if (sp.places.length || sp.tripDistM >= 100) {
+      const pTxt = sp.places[0] ? sp.places[0][0] : "";
+      const tTxt = sp.tripDistM >= 150 ? `${pTxt ? " · " : ""}移动 ${(sp.tripDistM / 1000).toFixed(2)} km` : "";
+      chips.push(`<span class="si-chip"><i class="lg-dot ${sp.tripDistM >= 500 && !pTxt ? "c-trip" : "c-stay"}"></i><b>空间</b>${esc(pTxt + tTxt)}</span>`);
+    }
+    if (pcDisplayMs >= 5000) {
+      const top2 = pc.topShort.slice(0, 2).map(([n, ms]) => `${n} ${fmtDurMs(ms)}`).join("、");
+      chips.push(`<span class="si-chip"><i class="lg-dot c-pc"></i><b>电脑</b>${fmtDurMs(pcDisplayMs)}${top2 ? ` · ${esc(top2)}` : ""}</span>`);
+    }
+    if (phDisplayMs >= 5000) {
+      const top2 = ph.topShort.slice(0, 2).map(([n, ms]) => `${n} ${fmtDurMs(ms)}`).join("、");
+      chips.push(`<span class="si-chip"><i class="lg-dot c-phone"></i><b>手机</b>${fmtDurMs(phDisplayMs)}${top2 ? ` · ${esc(top2)}` : ""}</span>`);
+    }
+    for (const w of scrubberModel.workouts) {
+      if (overlapSpanMs(w.start_ms, w.end_ms, ws, we) > 0) {
+        chips.push(`<span class="si-chip"><i class="lg-dot c-sport"></i><b>运动</b>${esc(w.sport_name)} · ${Math.round(w.calories_kcal || 0)} kcal</span>`);
+      }
+    }
+    if (hr) {
+      chips.push(`<span class="si-chip"><b>体征</b>均心率 ${hr.avg} bpm${hr.min !== hr.max ? ` (${hr.min}–${hr.max})` : ""}</span>`);
+    }
+    return chips;
+  }
+
+  function renderScrubberInspector(hoverInfo = null) {
+    const box = document.getElementById("scrubberInspector");
+    if (!box) return;
+
+    // 1. Locked state takes priority
+    if (state.tlLock) {
+      const lk = state.tlLock;
+      box.classList.add("is-locked");
+      const chips = buildDigestChipsForWindow(lk.s, lk.e);
+      const jumpLabel = JUMP_LABELS[lk.jumpTab] || "打开详情视图";
+      box.innerHTML = `
+        <div class="si-main">
+          <span class="si-badge">已锁定 ${fmtHm(lk.s)}–${fmtHm(lk.e)}</span>
+          ${lk.title ? `<span class="si-chip"><b>${esc(lk.title)}</b></span>` : ""}
+          ${chips.length ? chips.join("") : `<span class="si-hint">该锁定区间暂无额外明细</span>`}
+        </div>
+        <div class="si-actions">
+          ${lk.jumpTab ? `<button type="button" class="btn-subtle btn-sm" id="btnTlJumpView">${esc(jumpLabel)} →</button>` : ""}
+          <button type="button" class="btn-subtle btn-sm" id="btnTlUnlock">取消锁定</button>
+        </div>
+      `;
+      box.querySelector("#btnTlUnlock")?.addEventListener("click", clearTimelineLock);
+      box.querySelector("#btnTlJumpView")?.addEventListener("click", () => {
+        if (lk.screenDev && lk.jumpTab === "screen") {
+          state.screenDev = lk.screenDev;
+          document.querySelectorAll("#screenDeviceTabs .seg-btn").forEach((b) => {
+            b.classList.toggle("is-on", b.dataset.sdev === lk.screenDev);
+          });
+        }
+        switchTab(lk.jumpTab);
+      });
+      return;
+    }
+
+    box.classList.remove("is-locked");
+
+    // 2. Live hover preview state (when unlocked)
+    if (hoverInfo) {
+      const chips = [];
+      scrubberModel.tracks.forEach((tr) => {
+        const hit = tr.items.find((it) => hoverInfo.ms >= it.s && hoverInfo.ms <= it.e);
+        if (hit) {
+          chips.push(`<span class="si-chip"><i class="lg-dot ${hit.cls}"></i><b>${esc(tr.label)}</b>${esc(hit.text)}</span>`);
+        }
+      });
+      let nearestHr = null;
+      let minDiff = 15 * 60000;
+      for (const pt of scrubberModel.hrSeries) {
+        const df = Math.abs(pt[0] - hoverInfo.ms);
+        if (df < minDiff) {
+          minDiff = df;
+          nearestHr = pt[1];
+        }
+      }
+      if (nearestHr != null) {
+        chips.push(`<span class="si-chip"><b>实时心率</b>${nearestHr} bpm</span>`);
+      }
+      box.innerHTML = `
+        <div class="si-main">
+          <span class="si-badge">${fmtHm(hoverInfo.ms)} 时刻预览</span>
+          ${chips.length ? chips.join("") : `<span class="si-hint">该时刻无活跃记录切片</span>`}
+        </div>
+        <span class="si-hint">点击任意色块或下方时段卡可锁定区间明细</span>
+      `;
+      return;
+    }
+
+    // 3. Default Scope Overview state (Zero-Hover direct summary!)
+    const scopeChips = buildDigestChipsForWindow(scrubberModel.wStart, scrubberModel.wEnd);
+    box.innerHTML = `
+      <div class="si-main">
+        <span class="si-badge">${esc(scrubberModel.scopeLabel)} 汇总</span>
+        ${scopeChips.length ? scopeChips.join("") : `<span class="si-hint">当前所选时段暂无采集记录</span>`}
+      </div>
+      <span class="si-hint">点击色块或下方故事卡可锁定区间</span>
+    `;
+  }
+
+  function applyTimelineLock(nextLock) {
+    if (state.tlLock && state.tlLock.id === nextLock.id) {
+      clearTimelineLock();
+      return;
+    }
+    state.tlLock = nextLock;
+    document.querySelectorAll("#scrubberTracks .t-block").forEach((el) => {
+      el.classList.toggle("is-locked", el.dataset.lockId === nextLock.id);
+    });
+    document.querySelectorAll("#scrubberChapters .story-chapter-card").forEach((el) => {
+      el.classList.toggle("is-locked", el.dataset.lockId === nextLock.id);
+    });
+    syncScrubberLockBand();
+    renderScrubberInspector();
+  }
+
+  function clearTimelineLock() {
+    state.tlLock = null;
+    document.querySelectorAll("#scrubberTracks .t-block.is-locked").forEach((el) => el.classList.remove("is-locked"));
+    document.querySelectorAll("#scrubberChapters .story-chapter-card.is-locked").forEach((el) => el.classList.remove("is-locked"));
+    syncScrubberLockBand();
+    renderScrubberInspector();
+  }
 
   document.querySelectorAll("#tlScopeTabs .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll("#tlScopeTabs .seg-btn").forEach((b) => b.classList.remove("is-on"));
       btn.classList.add("is-on");
       state.tlRange = btn.dataset.range.split(",").map(Number);
+      state.tlLock = null;
       renderScrubberTimeline();
     });
   });
@@ -649,7 +1361,23 @@
     const remTl = (state.remoteDay && state.remoteDay.screen_usage && state.remoteDay.screen_usage.pc_timeline)
       ? state.remoteDay.screen_usage.pc_timeline
       : [];
-    return localTl.length >= remTl.length ? localTl : remTl;
+    return window.KnowMeData ? window.KnowMeData.mergePcTimelines(localTl, remTl) : (localTl.length >= remTl.length ? localTl : remTl);
+  }
+
+  function buildSleepStageRibbonHtml(sleepRec) {
+    const stages = Array.isArray(sleepRec.stages) ? sleepRec.stages : [];
+    const span = Math.max(1, sleepRec.wake_ms - sleepRec.bed_ms);
+    if (!stages.length || span <= 0) return "";
+    const segs = stages
+      .filter((st) => st && st.end_ms > st.start_ms && (st.stage === "deep" || st.stage === "rem" || st.stage === "awake"))
+      .map((st) => {
+        const l = Math.max(0, ((st.start_ms - sleepRec.bed_ms) / span) * 100);
+        const r = Math.min(100, ((st.end_ms - sleepRec.bed_ms) / span) * 100);
+        const w = Math.max(0.4, r - l);
+        return `<i class="t-stage-seg is-${st.stage}" style="left:${l.toFixed(2)}%;width:${w.toFixed(2)}%"></i>`;
+      })
+      .join("");
+    return segs ? `<span class="t-stage-ribbon">${segs}</span>` : "";
   }
 
   function renderScrubberTimeline() {
@@ -658,107 +1386,259 @@
     const wStart = d0 + hStart * 3600000;
     const wEnd = d0 + hEnd * 3600000;
     const wSpan = Math.max(3600000, wEnd - wStart);
+    const isFullDay = hStart === 0 && hEnd === 24;
+    const activeScopeBtn = document.querySelector("#tlScopeTabs .seg-btn.is-on");
+    const scopeLabel = activeScopeBtn ? activeScopeBtn.textContent.trim() : `${String(hStart).padStart(2, "0")}:00–${String(hEnd).padStart(2, "0")}:00`;
 
     const rd = state.remoteDay || {};
+    const hs = rd.health_summary || {};
     const pcTl = getMergedPcTimeline();
     const phoneTl = (rd.screen_usage && rd.screen_usage.phone_timeline) || [];
-    const spatial = rd.spatial_segments || [];
-    const sleeps = rd.sleep || [];
+    const mergedSpatial = mergeSpatialForTimeline(rd.spatial_segments || []);
+    const sleeps = cleanSleepRecords(rd.sleep || []);
     const workouts = rd.workouts || [];
+
+    const clusterGapMs = wSpan >= 16 * 3600000 ? 6 * 60000 : 150000;
+    const pcClusters = clusterUsageForTimeline(pcTl, clusterGapMs, "pc");
+    const phoneClusters = clusterUsageForTimeline(phoneTl, clusterGapMs, "phone");
+
+    // Compute dynamic per-track summaries for the active [wStart, wEnd] window
+    const slSum = summarizeSleepInWindow(sleeps, wStart, wEnd);
+    const spSum = summarizeSpatialInWindow(mergedSpatial, wStart, wEnd);
+    const pcSum = summarizeUsageInWindow(pcTl, wStart, wEnd, false);
+    const phSum = summarizeUsageInWindow(phoneTl, wStart, wEnd, true);
+
+    const effectivePcWindowMs = isFullDay
+      ? Math.max(pcSum.totalMs, (state.pcDay && state.pcDay.total_ms) || 0, (rd.totals && rd.totals.pc_active_ms) || 0)
+      : pcSum.totalMs;
+    const effectivePhoneWindowMs = isFullDay
+      ? Math.max(phSum.totalMs, (rd.totals && rd.totals.phone_active_ms) || 0)
+      : phSum.totalMs;
+
+    const sleepSummary = slSum.totalMs >= 60000
+      ? {
+          val: fmtDurMs(slSum.totalMs),
+          sub: `${fmtHm(slSum.firstBed)}–${fmtHm(slSum.lastWake)}`,
+          muted: false,
+        }
+      : { val: "无睡眠", sub: isFullDay ? "当日无睡眠记录" : "该时段清醒", muted: true };
+
+    let spatialSummary;
+    if (spSum.places.length || spSum.tripDistM >= 100) {
+      const topP = spSum.places[0];
+      if (spSum.places.length >= 2 || spSum.tripDistM >= 250) {
+        spatialSummary = {
+          val: `${spSum.places.length || 1} 处停留 · ${(spSum.tripDistM / 1000).toFixed(1)} km`,
+          sub: topP ? `主停留 ${topP[0]}` : `移动 ${spSum.tripCount} 段`,
+          muted: false,
+        };
+      } else {
+        spatialSummary = {
+          val: topP[0],
+          sub: `停留 ${fmtDurMs(topP[1])}`,
+          muted: false,
+        };
+      }
+    } else {
+      spatialSummary = { val: "暂无定位", sub: state.remoteDay ? "该时段无轨迹" : "等待中枢连接", muted: true };
+    }
+
+    const pcTopApp = pcSum.topShort[0];
+    const pcSummary = effectivePcWindowMs >= 1000
+      ? {
+          val: fmtDurMs(effectivePcWindowMs),
+          sub: pcTopApp ? `主力 ${pcTopApp[0]}` : "本机实测活跃",
+          muted: false,
+        }
+      : { val: "0m", sub: "无电脑专注", muted: true };
+
+    const phTopApp = phSum.topShort[0];
+    const phoneSummary = effectivePhoneWindowMs >= 1000
+      ? {
+          val: fmtDurMs(effectivePhoneWindowMs),
+          sub: phTopApp ? `主力 ${phTopApp[0]}` : "手机屏幕活跃",
+          muted: false,
+        }
+      : { val: "0m", sub: "无手机亮屏", muted: true };
+
+    const winWorkouts = workouts.filter((w) => overlapSpanMs(w.start_ms, w.end_ms, wStart, wEnd) > 0);
+    let sportSummary;
+    let sportEmptyHint = "";
+    if (winWorkouts.length) {
+      const wMs = winWorkouts.reduce((a, w) => a + overlapSpanMs(w.start_ms, w.end_ms, wStart, wEnd), 0);
+      const wKcal = winWorkouts.reduce((a, w) => a + (Number(w.calories_kcal) || 0), 0);
+      sportSummary = {
+        val: fmtDurMs(wMs),
+        sub: `${winWorkouts[0].sport_name} · ${Math.round(wKcal)} kcal`,
+        muted: false,
+      };
+    } else if (hs.steps != null && hs.steps > 0) {
+      sportSummary = {
+        val: `${hs.steps.toLocaleString()} 步`,
+        sub: hs.active_kcal != null ? `日常消耗 ${Math.round(hs.active_kcal)} kcal` : "今日无专项运动",
+        muted: false,
+      };
+      sportEmptyHint = `日常步数 ${hs.steps.toLocaleString()} 步${hs.active_kcal != null ? ` · 活动消耗 ${Math.round(hs.active_kcal)} kcal` : ""}（无专项运动切片）`;
+    } else {
+      sportSummary = {
+        val: "无专项运动",
+        sub: hs.hr_latest || hs.hr_avg ? `静息/当前心率 ${hs.hr_latest ?? hs.hr_avg} bpm` : "无运动切片",
+        muted: true,
+      };
+      sportEmptyHint = "当日暂无专项运动记录";
+    }
 
     const tracks = [
       {
         key: "sleep",
         label: "睡眠分期",
         jump: "health",
-        items: sleeps.map((s) => ({
-          s: s.bed_ms,
-          e: s.wake_ms,
-          cls: s.is_nap ? "c-sleep-rem" : "c-sleep",
-          text: `${s.is_nap ? "午间小憩" : "夜间主睡"} (${fmtDurMs((s.total_min || 0) * 60000)})`,
-        })),
+        summary: sleepSummary,
+        emptyHint: isFullDay ? "" : "该时段无睡眠记录",
+        items: sleeps.map((s, idx) => {
+          const durTxt = fmtDurMs((s.total_min || Math.round((s.wake_ms - s.bed_ms) / 60000)) * 60000);
+          const kindLbl = s.is_nap ? "午间小憩" : "夜间主睡";
+          return {
+            id: `sleep-${idx}-${s.bed_ms}`,
+            s: s.bed_ms,
+            e: s.wake_ms,
+            cls: s.is_nap ? "c-sleep-rem" : "c-sleep",
+            title: `${kindLbl} (${durTxt})`,
+            text: `${kindLbl} ${durTxt} · 深睡 ${s.deep_min || 0}m / 浅睡 ${s.light_min || 0}m / REM ${s.rem_min || 0}m`,
+            inlineFull: `${kindLbl} · ${durTxt} (${fmtHm(s.bed_ms)}–${fmtHm(s.wake_ms)})`,
+            inlineShort: `${kindLbl} · ${durTxt}`,
+            inlineTiny: durTxt,
+            extraHtml: buildSleepStageRibbonHtml(s),
+          };
+        }),
       },
       {
         key: "spatial",
         label: "空间足迹",
         jump: "map",
-        items: spatial.map((seg) => ({
-          s: seg.start_ms,
-          e: seg.end_ms,
-          cls: seg.seg_type === "trip" ? "c-trip" : (seg.seg_type === "gap" ? "c-gap" : "c-stay"),
-          text: seg.seg_type === "trip"
-            ? `移动 ${((seg.distance_m || 0) / 1000).toFixed(2)}km`
-            : (seg.place_name || seg.gap_reason || "停留"),
-        })),
+        summary: spatialSummary,
+        emptyHint: "",
+        items: mergedSpatial
+          .filter((seg) => seg.seg_type !== "gap")
+          .map((seg, idx) => {
+            const isTrip = seg.seg_type === "trip";
+            const durTxt = fmtDurMs(seg.end_ms - seg.start_ms);
+            const kmTxt = `${((seg.distance_m || 0) / 1000).toFixed(2)} km`;
+            const pName = seg.place_name || "停留点";
+            return {
+              id: `spatial-${idx}-${seg.start_ms}`,
+              s: seg.start_ms,
+              e: seg.end_ms,
+              cls: isTrip ? "c-trip" : "c-stay",
+              title: isTrip ? `外出移动 (${kmTxt})` : pName,
+              text: isTrip ? `移动出行 ${kmTxt} · 耗时 ${durTxt}` : `${pName} · 停留 ${durTxt}`,
+              inlineFull: isTrip ? `移动 ${kmTxt}` : `${pName} · ${durTxt}`,
+              inlineShort: isTrip ? `${kmTxt}` : pName,
+              inlineTiny: isTrip ? kmTxt : pName,
+            };
+          }),
       },
       {
         key: "pc",
         label: "电脑专注",
         jump: "screen",
-        items: pcTl.map((u) => ({
-          s: u.start_ms,
-          e: u.end_ms,
-          cls: "c-pc",
-          text: u.win_title ? `${u.app_name} · ${u.win_title}` : u.app_name,
-        })),
+        summary: pcSummary,
+        emptyHint: "",
+        items: pcClusters,
       },
       {
         key: "phone",
         label: "手机屏幕",
         jump: "screen",
-        items: phoneTl.map((u) => ({
-          s: u.start_ms,
-          e: u.end_ms,
-          cls: "c-phone",
-          text: `${u.app_name} (${fmtDurMs(u.duration_ms)})`,
-        })),
+        summary: phoneSummary,
+        emptyHint: "",
+        items: phoneClusters,
       },
       {
         key: "sport",
         label: "运动锻炼",
         jump: "health",
-        items: workouts.map((w) => ({
-          s: w.start_ms,
-          e: w.end_ms,
-          cls: "c-sport",
-          text: `${w.sport_name} · ${Math.round(w.calories_kcal || 0)} kcal`,
-        })),
+        summary: sportSummary,
+        emptyHint: sportEmptyHint,
+        items: workouts.map((w, idx) => {
+          const kcal = `${Math.round(w.calories_kcal || 0)} kcal`;
+          const sName = w.sport_name || "运动";
+          return {
+            id: `sport-${idx}-${w.start_ms}`,
+            s: w.start_ms,
+            e: w.end_ms,
+            cls: "c-sport",
+            title: `${sName} (${kcal})`,
+            text: `${sName} · ${fmtDurMs(w.end_ms - w.start_ms)} · ${kcal}`,
+            inlineFull: `${sName} · ${kcal}`,
+            inlineShort: `${sName}`,
+            inlineTiny: sName,
+          };
+        }),
       },
     ];
+
+    const hrSeries = (rd.health_summary && rd.health_summary.hr_series) || [];
+    const stressSeries = (rd.health_summary && rd.health_summary.stress_series) || [];
+    const chapters = buildStoryChapters(d0, sleeps, mergedSpatial, pcTl, phoneTl, workouts, hrSeries);
 
     scrubberModel = {
       dStart: d0,
       wStart,
+      wEnd,
       wSpan,
       tracks,
-      hrSeries: (rd.health_summary && rd.health_summary.hr_series) || [],
-      stressSeries: (rd.health_summary && rd.health_summary.stress_series) || [],
+      sleeps,
+      mergedSpatial,
+      pcTl,
+      phoneTl,
+      workouts,
+      hrSeries,
+      stressSeries,
+      scopeLabel,
+      chapters,
     };
 
     const pct = (ms) => ((ms - wStart) / wSpan) * 100;
 
     document.getElementById("scrubberTracks").innerHTML = tracks.map((tr) => {
-      const blocks = tr.items
-        .filter((it) => it.e > wStart && it.s < wEnd)
+      const visibleItems = tr.items.filter((it) => it.e > wStart && it.s < wEnd);
+      const blocks = visibleItems
         .map((it) => {
           const l = Math.max(0, pct(it.s));
           const r = Math.min(100, pct(it.e));
-          const w = Math.max(0.32, r - l);
-          return `<div class="t-block ${it.cls}" data-jump="${tr.jump}" style="left:${l.toFixed(2)}%;width:${w.toFixed(2)}%"></div>`;
+          const w = Math.max(0.45, r - l);
+          let lbl = "";
+          if (w >= 18 && it.inlineFull) lbl = it.inlineFull;
+          else if (w >= 11.5 && it.inlineShort) lbl = it.inlineShort;
+          else if (w >= 5.2) {
+            lbl = (it.inlineTiny && it.inlineTiny.length > 7 && w < 9.5 && it.durLabel)
+              ? it.durLabel
+              : (it.inlineTiny || it.durLabel || "");
+          }
+          const isLocked = state.tlLock && state.tlLock.id === it.id;
+          return `<div class="t-block ${it.cls}${isLocked ? " is-locked" : ""}" data-lock-id="${esc(it.id)}" data-track="${tr.key}" data-jump="${tr.jump}" style="left:${l.toFixed(2)}%;width:${w.toFixed(2)}%">${lbl ? `<span class="t-block-lbl">${esc(lbl)}</span>` : ""}${it.extraHtml || ""}</div>`;
         })
         .join("");
-      return `<div class="t-row"><div class="t-label">${tr.label}</div><div class="t-lane">${blocks}</div></div>`;
+
+      const emptyHtml = !visibleItems.length && tr.emptyHint
+        ? `<span class="t-lane-hint">${esc(tr.emptyHint)}</span>`
+        : "";
+      const sum = tr.summary;
+      return `
+        <div class="t-row">
+          <div class="t-label">${tr.label}</div>
+          <div class="t-lane">${emptyHtml}${blocks}</div>
+          <div class="t-summary" title="${esc(`${sum.val} · ${sum.sub}`)}">
+            <span class="t-sum-val${sum.muted ? " is-muted" : ""}">${esc(sum.val)}</span>
+            <span class="t-sum-sub">${esc(sum.sub)}</span>
+          </div>
+        </div>`;
     }).join("");
 
     // Render precision vernier ticks + axis labels
     const axisEl = document.getElementById("scrubberAxis");
-    let vernierEl = document.getElementById("scrubberVernier");
-    if (!vernierEl && axisEl) {
-      vernierEl = document.createElement("div");
-      vernierEl.id = "scrubberVernier";
-      vernierEl.className = "scrubber-vernier";
-      axisEl.parentNode.insertBefore(vernierEl, axisEl);
-    }
+    const vernierEl = document.getElementById("scrubberVernier");
     if (vernierEl) {
       const spanHrs = hEnd - hStart;
       const vTicks = [];
@@ -768,44 +1648,115 @@
       }
       vernierEl.innerHTML = vTicks.join("");
     }
-    const ticks = [];
-    const step = (hEnd - hStart) <= 8 ? 1 : 4;
-    for (let h = hStart; h <= hEnd; h += step) {
-      ticks.push(`<span>${String(h).padStart(2, "0")}:00</span>`);
+    if (axisEl) {
+      const ticks = [];
+      const step = (hEnd - hStart) <= 8 ? 1 : 4;
+      for (let h = hStart; h <= hEnd; h += step) {
+        ticks.push(`<span>${String(h).padStart(2, "0")}:00</span>`);
+      }
+      axisEl.innerHTML = ticks.join("");
     }
-    document.getElementById("scrubberAxis").innerHTML = ticks.join("");
 
-    document.querySelectorAll("#scrubberTracks .t-block").forEach((el) => {
-      el.addEventListener("click", () => switchTab(el.dataset.jump));
+    // Bind click-to-lock on colored track blocks (double-click jumps straight to deep view)
+    const itemById = new Map();
+    tracks.forEach((tr) => {
+      tr.items.forEach((it) => itemById.set(it.id, { item: it, track: tr }));
     });
+    document.querySelectorAll("#scrubberTracks .t-block").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const hit = itemById.get(el.dataset.lockId);
+        if (!hit) return;
+        applyTimelineLock({
+          id: hit.item.id,
+          s: hit.item.s,
+          e: hit.item.e,
+          title: hit.item.title || hit.track.label,
+          jumpTab: hit.track.jump,
+          screenDev: hit.item.screenDev || null,
+        });
+      });
+      el.addEventListener("dblclick", (ev) => {
+        ev.stopPropagation();
+        const hit = itemById.get(el.dataset.lockId);
+        if (hit && hit.item.screenDev && hit.track.jump === "screen") {
+          state.screenDev = hit.item.screenDev;
+        }
+        switchTab(el.dataset.jump);
+      });
+    });
+
+    // Render chronological Storyline Chapter Cards below inspector
+    const chapBox = document.getElementById("scrubberChapters");
+    if (chapBox) {
+      if (!chapters.length) {
+        chapBox.innerHTML = "";
+        chapBox.hidden = true;
+      } else {
+        chapBox.hidden = false;
+        chapBox.innerHTML = chapters
+          .map((ch) => {
+            const isLocked = state.tlLock && state.tlLock.id === ch.id;
+            return `
+              <button type="button" class="story-chapter-card${isLocked ? " is-locked" : ""}" data-lock-id="${esc(ch.id)}">
+                <div class="sc-head">
+                  <span class="sc-time">${fmtHm(ch.s)}–${fmtHm(ch.e)}</span>
+                  <span class="sc-badge">${esc(ch.badge)}</span>
+                </div>
+                <div class="sc-title"><i class="lg-dot ${ch.dotCls}"></i><span>${esc(ch.title)}</span></div>
+                <div class="sc-line" title="${esc(ch.line1)}">${esc(ch.line1)}</div>
+                <div class="sc-line" title="${esc(ch.line2)}">${esc(ch.line2)}</div>
+              </button>`;
+          })
+          .join("");
+
+        const chapById = new Map(chapters.map((c) => [c.id, c]));
+        chapBox.querySelectorAll(".story-chapter-card").forEach((card) => {
+          card.addEventListener("click", () => {
+            const ch = chapById.get(card.dataset.lockId);
+            if (!ch) return;
+            applyTimelineLock({
+              id: ch.id,
+              s: ch.s,
+              e: ch.e,
+              title: ch.title,
+              jumpTab: ch.jumpTab,
+              screenDev: ch.screenDev || null,
+            });
+          });
+        });
+      }
+    }
+
+    requestAnimationFrame(syncScrubberLockBand);
+    renderScrubberInspector();
   }
 
   (function bindScrubberLaser() {
     const stage = document.getElementById("scrubberStage");
     const laser = document.getElementById("scrubberLaser");
-    const hud = document.getElementById("scrubberHud");
-    const LABEL_OFFSET = 80;
-    const laserSp = window.DawnUI ? new window.DawnUI.Spring(LABEL_OFFSET, 0.14, 0.88) : null;
+    if (!stage || !laser) return;
+    const laserSp = window.DawnUI ? new window.DawnUI.Spring(80, 0.14, 0.88) : null;
     let activeHover = false;
 
     stage.addEventListener("mousemove", (e) => {
-      const rect = stage.getBoundingClientRect();
-      const laneW = rect.width - LABEL_OFFSET;
-      const relX = e.clientX - rect.left - LABEL_OFFSET;
+      const { leftOffset, laneW, stageRect } = getScrubberLaneMetrics();
+      const relX = e.clientX - stageRect.left - leftOffset;
       if (relX < 0 || relX > laneW || laneW <= 10) {
-        activeHover = false;
-        laser.hidden = true;
-        hud.hidden = true;
+        if (activeHover) {
+          activeHover = false;
+          laser.hidden = true;
+          if (!state.tlLock) renderScrubberInspector(null);
+        }
         return;
       }
       const ratio = relX / laneW;
       const hoverMs = scrubberModel.wStart + ratio * scrubberModel.wSpan;
-      const pxLeft = LABEL_OFFSET + relX;
+      const pxLeft = leftOffset + relX;
 
       if (!activeHover && laserSp) laserSp.jump(pxLeft);
       activeHover = true;
       laser.hidden = false;
-      hud.hidden = false;
 
       if (laserSp && window.DawnUI) {
         laserSp.to(pxLeft);
@@ -813,50 +1764,33 @@
           if (!activeHover) return false;
           const x = laserSp.step(dt);
           laser.style.left = `${x.toFixed(2)}px`;
-          const clampedHudX = Math.max(150, Math.min(rect.width - 150, x));
-          hud.style.left = `${clampedHudX.toFixed(2)}px`;
           return !laserSp.rest;
         });
       } else {
-        laser.style.left = `${pxLeft}px`;
-        const clampedHudX = Math.max(150, Math.min(rect.width - 150, pxLeft));
-        hud.style.left = `${clampedHudX}px`;
+        laser.style.left = `${pxLeft.toFixed(2)}px`;
       }
 
-      const lines = [];
-      scrubberModel.tracks.forEach((tr) => {
-        const hit = tr.items.find((it) => hoverMs >= it.s && hoverMs <= it.e);
-        if (hit) {
-          lines.push(`<div class="sh-line"><b>${tr.label}：</b>${esc(hit.text)}</div>`);
-        }
-      });
-
-      // Nearest heart-rate sample within 15 minutes
-      let nearestHr = null;
-      let minDiff = 15 * 60000;
-      for (const pt of scrubberModel.hrSeries) {
-        const df = Math.abs(pt[0] - hoverMs);
-        if (df < minDiff) {
-          minDiff = df;
-          nearestHr = pt[1];
-        }
+      if (!state.tlLock) {
+        renderScrubberInspector({ ms: hoverMs });
       }
-      if (nearestHr != null) {
-        lines.push(`<div class="sh-line"><b>实时体征：</b>心率 ${nearestHr} bpm</div>`);
-      }
-
-      if (!lines.length) {
-        lines.push(`<div class="sh-line" style="color:var(--fg-muted)">该时刻无活跃记录切片</div>`);
-      }
-
-      hud.innerHTML = `<div class="sh-time">${fmtHm(hoverMs)} 时刻切片</div>${lines.join("")}`;
     });
 
     stage.addEventListener("mouseleave", () => {
       activeHover = false;
       laser.hidden = true;
-      hud.hidden = true;
+      if (!state.tlLock) renderScrubberInspector(null);
     });
+
+    stage.addEventListener("click", (e) => {
+      if (state.tlLock && !e.target.closest(".t-block")) {
+        clearTimelineLock();
+      }
+    });
+
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => syncScrubberLockBand());
+      ro.observe(stage);
+    }
   })();
 
   // ── Beayy-Style Hourly Accordion Stream ──────────────────────────────────
@@ -1734,37 +2668,219 @@
 
   // ── VIEW 5: DUAL-PANE MARKDOWN DAILY JOURNAL STUDIO ──────────────────────
   let currentAutoBlock = "";
+  let journalRevision = "";
+  const journalRevisions = new Map();
+  let activeJournalDate = state.date;
+  let journalLoadToken = 0;
+  let journalLoadedDate = "";
+  let journalServerText = "";
+  let journalDirty = false;
+  let journalConflict = false;
+  const journalDraftPrefix = "knowme_journal_draft_v1:";
+  const journalDraftMemory = new Map();
+
+  function readJournalDraft(date) {
+    if (journalDraftMemory.has(date)) return journalDraftMemory.get(date);
+    try {
+      const raw = localStorage.getItem(journalDraftPrefix + date);
+      const draft = raw ? JSON.parse(raw) : null;
+      if (draft) journalDraftMemory.set(date, draft);
+      return draft;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function writeJournalDraft(date, draft) {
+    journalDraftMemory.set(date, draft);
+    try {
+      localStorage.setItem(journalDraftPrefix + date, JSON.stringify(draft));
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function removeJournalDraft(date) {
+    journalDraftMemory.delete(date);
+    try { localStorage.removeItem(journalDraftPrefix + date); } catch (_e) {}
+  }
+
+  function saveJournalDraftFor(date) {
+    const editor = document.getElementById("journalEditor");
+    if (!editor || date !== activeJournalDate || !journalDirty) return;
+    writeJournalDraft(date, {
+      text: editor.value,
+      base_revision: journalRevision,
+      updated_at_ms: Date.now(),
+    });
+  }
+
+  function setJournalNote(text) {
+    const el = document.getElementById("journalPathNote");
+    if (el) el.textContent = text;
+  }
 
   async function loadJournalStudio() {
+    const date = state.date;
+    const token = ++journalLoadToken;
+    saveJournalDraftFor(activeJournalDate);
+    const editor = document.getElementById("journalEditor");
+    const saveButton = document.getElementById("btnSaveJournal");
+    editor.disabled = true;
+    saveButton.disabled = true;
+    setJournalNote(`正在读取 ${date} 的日志…`);
     try {
-      const res = await jget(`/api/local/journal?date=${encodeURIComponent(state.date)}`);
+      const res = await jget(`/api/local/journal?date=${encodeURIComponent(date)}`);
+      if (token !== journalLoadToken || date !== state.date) return;
+      if (res && res.ok === false) throw new Error(res.error || "读取失败");
+      activeJournalDate = date;
+      currentAutoBlock = res.auto_block || "";
+      const serverRevision = String(res.revision || "");
+      document.getElementById("journalAutoPreview").textContent =
+        currentAutoBlock || "（连接 SER7 私网中枢后自动生成当日客观轨迹与体征区块）";
+      const draft = readJournalDraft(date);
+      const serverText = res.handwritten || "";
+      const hasChangedDraft = draft && typeof draft.text === "string" && draft.text !== serverText;
+      const staleDraft = !!(hasChangedDraft && draft.base_revision && serverRevision && draft.base_revision !== serverRevision);
+      journalConflict = staleDraft;
+      journalRevision = hasChangedDraft && draft.base_revision ? draft.base_revision : serverRevision;
+      journalRevisions.set(date, journalRevision);
+      journalServerText = serverText;
+      journalDirty = !!hasChangedDraft;
+      editor.value = hasChangedDraft ? draft.text : serverText;
+      journalLoadedDate = date;
+      editor.disabled = false;
+      saveButton.disabled = false;
+      const pathText = res.file_path ? `文件：${res.file_path}` : `保存后写入本地日志目录 (${date}.md)`;
+      saveButton.textContent = `保存 ${date} 日志 (Ctrl+S)`;
+      if (staleDraft) {
+        setJournalNote(`本机旧草稿已保留，服务器内容也有更新。保存会被阻止以免覆盖 · ${pathText}`);
+      } else if (hasChangedDraft) {
+        setJournalNote(`本机草稿已恢复 · ${pathText}`);
+      } else {
+        if (draft) removeJournalDraft(date);
+        setJournalNote(pathText);
+      }
+    } catch (e) {
+      if (token !== journalLoadToken || date !== state.date) return;
+      const draft = readJournalDraft(date);
+      activeJournalDate = date;
+      journalLoadedDate = date;
+      journalRevision = draft && draft.base_revision ? String(draft.base_revision) : (journalRevisions.get(date) || "");
+      journalRevisions.set(date, journalRevision);
+      journalConflict = false;
+      saveButton.textContent = `保存 ${date} 日志 (Ctrl+S)`;
+      if (draft && typeof draft.text === "string") {
+        editor.value = draft.text;
+        journalDirty = true;
+        setJournalNote(`已恢复本机草稿，服务器暂不可用 (${date}.md)`);
+      } else {
+        editor.value = "";
+        journalServerText = "";
+        journalDirty = false;
+        setJournalNote(`服务器暂不可用，可先写本地草稿 (${date}.md)`);
+      }
+      editor.disabled = false;
+      saveButton.disabled = false;
+      document.getElementById("journalAutoPreview").textContent = "加载失败：" + e.message;
+    }
+  }
+
+  async function refreshJournalSummary() {
+    const date = state.date;
+    const token = journalLoadToken;
+    try {
+      const res = await jget(`/api/local/journal?date=${encodeURIComponent(date)}`);
+      if (date !== state.date || token !== journalLoadToken) return;
+      if (res && res.ok === false) throw new Error(res.error || "读取失败");
       currentAutoBlock = res.auto_block || "";
       document.getElementById("journalAutoPreview").textContent =
         currentAutoBlock || "（连接 SER7 私网中枢后自动生成当日客观轨迹与体征区块）";
-      document.getElementById("journalEditor").value = res.handwritten || "";
-      document.getElementById("journalPathNote").textContent = res.file_path
-        ? `文件：${res.file_path}`
-        : `保存后写入本地日志目录 (${state.date}.md)`;
+      const nextRevision = String(res.revision || "");
+      const draft = readJournalDraft(date);
+      if (nextRevision && journalRevision && nextRevision !== journalRevision) {
+        journalConflict = true;
+        setJournalNote(draft
+          ? "客观摘要已刷新。本机草稿保留，服务器日志有更新，保存已暂停以免覆盖。"
+          : "客观摘要已刷新。服务器日志有更新，请重新打开日志后再编辑。");
+      }
+      toast("客观摘要已刷新，手写草稿保持不变");
     } catch (e) {
       document.getElementById("journalAutoPreview").textContent = "加载失败：" + e.message;
     }
   }
 
   async function saveJournalNow() {
+    const date = activeJournalDate;
+    const saveButton = document.getElementById("btnSaveJournal");
+    if (date !== state.date || date !== journalLoadedDate || document.getElementById("journalEditor").disabled || saveButton.disabled) {
+      toast("日志日期正在读取，请稍后再保存");
+      return;
+    }
+    if (journalConflict) {
+      toast("服务器内容已变化。为保护两边文字，本次保存已阻止，请先核对服务器版本");
+      return;
+    }
     const handwritten = document.getElementById("journalEditor").value;
-    const res = await jpost("/api/local/journal", {
-      date: state.date,
-      handwritten,
-      auto_block: currentAutoBlock,
-    });
-    if (res.ok) {
-      document.getElementById("journalPathNote").textContent = `已保存：${res.file_path}`;
-      toast("已安全保存今日 Markdown 日志（手写段落受保护）");
+    const expectedRevision = journalRevisions.get(date) ?? journalRevision;
+    saveJournalDraftFor(date);
+    saveButton.disabled = true;
+    try {
+      const res = await jpost("/api/local/journal", {
+        date,
+        handwritten,
+        auto_block: currentAutoBlock,
+        expected_revision: expectedRevision,
+      });
+      if (res.ok) {
+        const savedRevision = String(res.revision || expectedRevision || "");
+        journalRevisions.set(date, savedRevision);
+        if (state.date === date && activeJournalDate === date) journalRevision = savedRevision;
+        const draft = readJournalDraft(date);
+        if (draft && draft.text === handwritten) {
+          removeJournalDraft(date);
+          if (state.date === date && activeJournalDate === date) journalDirty = false;
+        } else if (draft) {
+          writeJournalDraft(date, { ...draft, base_revision: savedRevision });
+        }
+        if (state.date === date && activeJournalDate === date) {
+          journalServerText = handwritten;
+          journalConflict = false;
+          setJournalNote(`已保存：${res.file_path || `${date}.md`}`);
+        }
+        toast("日志已保存，手写内容受保护");
+      } else if (res.conflict) {
+        if (state.date === date && activeJournalDate === date) {
+          journalConflict = true;
+          setJournalNote("服务器上的日志已被其他位置修改。本机草稿已保留，未覆盖服务器内容。");
+        }
+        toast("检测到日志冲突，草稿已保留，未覆盖服务器内容");
+      } else {
+        toast("保存失败，草稿仍保留在本机：" + (res.error || "请检查连接"));
+      }
+    } catch (e) {
+      toast("保存失败，草稿仍保留在本机：" + (e.message || "连接异常"));
+    } finally {
+      if (state.date === date && activeJournalDate === date) saveButton.disabled = false;
     }
   }
 
+  document.getElementById("journalEditor").addEventListener("input", () => {
+    journalDirty = document.getElementById("journalEditor").value !== journalServerText;
+    if (journalDirty) {
+      saveJournalDraftFor(activeJournalDate);
+      setJournalNote(journalConflict
+        ? `本机草稿已保留，服务器版本有更新，保存受保护 · ${activeJournalDate}.md`
+        : `草稿已保存在本机 · ${activeJournalDate}.md`);
+    } else {
+      removeJournalDraft(activeJournalDate);
+      setJournalNote(`${activeJournalDate}.md`);
+    }
+  });
+  window.addEventListener("beforeunload", () => saveJournalDraftFor(activeJournalDate));
   document.getElementById("btnSaveJournal").addEventListener("click", saveJournalNow);
-  document.getElementById("btnRefreshJournalAuto").addEventListener("click", loadJournalStudio);
+  document.getElementById("btnRefreshJournalAuto").addEventListener("click", refreshJournalSummary);
   document.getElementById("btnOpenJournalDir").addEventListener("click", () => jpost("/api/local/open_path", { target: "journal_dir" }));
 
   // ── VIEW 6: STORAGE MANAGER, PRIVACY ERASER, ICON GALLERY & CONNECTIONS ──
@@ -1793,6 +2909,7 @@
       document.getElementById("cfgPrivateUrl").value = c.private_url || "";
       document.getElementById("cfgPrivateToken").value = c.private_token || "";
       document.getElementById("cfgJournalDir").value = c.journal_dir || "";
+      document.getElementById("cfgMediaLimit").value = String([60, 90, 120, 180].includes(Number(c.media_limit_min)) ? Number(c.media_limit_min) : 120);
       renderBlacklistChips();
     }
 
@@ -1953,10 +3070,26 @@
 
     window.DawnUI.createGuardedEraser(document.getElementById("dawnGuardedEraserMount"), {
       onErase: async (mins) => {
-        const r = await jpost("/api/local/erase", { minutes: mins });
+        const remoteToggle = document.getElementById("cfgRemoteEraseOnce");
+        const includeRemote = !!(remoteToggle && remoteToggle.checked);
+        if (includeRemote) {
+          const span = mins >= 60 ? `${mins / 60} 小时` : `${mins} 分钟`;
+          const confirmed = window.confirm(`将擦除最近 ${span} 的本机记录，并向服务器提交同一时段的永久删除请求。服务器离线时请求会排队等待。此操作无法撤销。\n\n确定继续吗？`);
+          if (!confirmed) {
+            remoteToggle.checked = false;
+            return;
+          }
+        }
+        const r = await jpost("/api/local/erase", { minutes: mins, remote: includeRemote });
+        if (remoteToggle) remoteToggle.checked = false;
         const spanLbl = mins >= 60 ? `${mins / 60} 小时` : `${mins} 分钟`;
-        toast(`已安全抹除近 ${spanLbl} 记录 (${r.erased_local_sessions || 0} 段会话)`);
+        if (!r.ok) {
+          toast("擦除失败：" + (r.error || "请检查本机服务"));
+          return;
+        }
+        toast(`已擦除本机近 ${spanLbl} 记录 (${r.erased_local_sessions || 0} 段会话)${includeRemote ? "，远程请求已提交或排队" : ""}`);
         refreshAllData();
+        tickLiveState();
       },
     });
   }
@@ -1969,6 +3102,7 @@
       private_url: document.getElementById("cfgPrivateUrl").value.trim(),
       private_token: document.getElementById("cfgPrivateToken").value.trim(),
       journal_dir: document.getElementById("cfgJournalDir").value.trim(),
+      media_limit_min: Number(document.getElementById("cfgMediaLimit").value) || 120,
     };
     const r = await jpost("/api/local/config", payload);
     if (r.ok) {
@@ -2042,10 +3176,7 @@
 
     box.querySelectorAll("[data-tdate]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.date = btn.dataset.tdate;
-        datePicker.value = state.date;
-        state.openHours.clear();
-        refreshAllData();
+        setSelectedDate(btn.dataset.tdate);
       });
     });
   }
@@ -2248,5 +3379,11 @@
   tickLiveState();
   refreshAllData();
   setInterval(tickLiveState, 1500);
-  setInterval(refreshAllData, 25000);
+  setInterval(() => {
+    if (followingToday && state.date !== todayStr()) {
+      setSelectedDate(todayStr());
+      return;
+    }
+    refreshAllData();
+  }, 25000);
 })();

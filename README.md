@@ -1,5 +1,7 @@
 # KnowMe（知我）
 
+Windows 2.1.1 的升级注意事项、构建依赖与验收步骤见 [桌面端修复说明](docs/WINDOWS-2.1.1.md)。
+
 > **本地优先的 7×24 全维度个人数字记忆与 Lifelog 系统**  
 > 单后台无感记录 **空间轨迹与停留店名**、**Android 与 Windows 屏幕应用时长**、**小米穿戴运动/睡眠分期/11 项生理指标**，并自动生成 **手写保护的每日 Markdown 复盘档案**。
 
@@ -102,6 +104,8 @@ uvicorn server.app.main_private:create_private_app --factory --host 0.0.0.0 --po
 ```powershell
 # 可选：在 1~5 号候选图标之间切换（默认 #1 小黑·时间轨迹搬运工）
 .\clients\windows\select_icon.ps1 -Icon 1
+
+python -m pip install -r clients/windows/requirements-media.txt
 
 # 一键编译桌面端与 Inno Setup 6 简体中文标准安装包
 .\clients\windows\build_exe.ps1

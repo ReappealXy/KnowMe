@@ -11,8 +11,8 @@ chrome.runtime.sendMessage({ type: "GET_STATUS" }, (st) => {
     tit.textContent = "请确保本机 KnowMe.exe 已启动（托盘常驻即可）";
     return;
   }
-  badge.textContent = st.audible ? "音视频防休眠中" : "已连接";
+  badge.textContent = st.audible ? "标签页正在发声" : "已连接";
   badge.className = "badge";
   dom.textContent = st.domain || "浏览器页面";
-  tit.textContent = st.title || "当前标签页已实时接入 KnowMe";
+  tit.textContent = st.title || (st.focused ? "当前标签页已接入 KnowMe" : "等待活动标签页");
 });

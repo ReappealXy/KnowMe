@@ -38,6 +38,10 @@ import urllib.parse
 import urllib.request
 import webbrowser
 import winreg
+import journal_store
+from activity_rules import BrowserReports, is_playing, is_reading
+from media_probe import MediaProbe
+from knowme_tray import DEFAULT_PRIVACY_KEYWORDS, foreground_id
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -56,7 +60,7 @@ from knowme_tray import (
     POLL_INTERVAL_S,
     LocalEventQueue,
     _setup_logging,
-    flush_once,
+    flush_once, fetch_journal, erase_binding, send_erase,
     get_foreground_app_detail,
     get_idle_seconds,
     is_workstation_locked,
@@ -66,7 +70,7 @@ from knowme_tray import (
 )
 from win_icons import get_app_icon_png, register_exe_path
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 MAIN_WIN_TITLE = "KnowMe"
 HUD_WIN_TITLE = "KnowMe Quick HUD"
 LOCAL_BRIDGE_PORT = 18910
@@ -116,15 +120,13 @@ def infer_domain_from_title(win_title: str) -> str:
     low = win_title.lower()
     if any(k in low for k in ("new tab", "新标签页", "新建标签页", "空白页")):
         return ""
-    for keywords, dom in TITLE_SITE_FALLBACKS:
-        if any(kw in low for kw in keywords):
-            return dom
-    # Strip browser suffix like ' - Google Chrome' or ' - Personal - Microsoft​ Edge'
     cleaned = win_title
-    for sep in (" - Google Chrome", " - Microsoft", " — Mozilla Firefox", " - Brave", " - Opera"):
-        idx = cleaned.find(sep)
-        if idx > 0:
-            cleaned = cleaned[:idx].strip()
+    for suffix in (" - Google Chrome", " - Microsoft", " — Mozilla Firefox", " - Brave", " - Opera"):
+        cleaned = cleaned.split(suffix, 1)[0]
+    tail = cleaned.lower().replace(" | ", " - ").replace(" — ", " - ").rsplit(" - ", 1)[-1].strip()
+    for keywords, dom in TITLE_SITE_FALLBACKS:
+        if tail in keywords:
+            return dom
     parts = [p.strip() for p in cleaned.replace("—", "-").replace("|", "-").split("-") if p.strip()]
     if len(parts) >= 2:
         tail = parts[-1]
@@ -231,142 +233,82 @@ class LocalStatsDB:
                 conn.execute("ALTER TABLE local_pc_sessions ADD COLUMN page_url TEXT DEFAULT ''")
             if "fav_icon" not in cols:
                 conn.execute("ALTER TABLE local_pc_sessions ADD COLUMN fav_icon TEXT DEFAULT ''")
+            for field in ("window_id", "visit_id"):
+                if field not in cols:
+                    conn.execute(f"ALTER TABLE local_pc_sessions ADD COLUMN {field} TEXT DEFAULT ''")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_lps_end ON local_pc_sessions(end_ms)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_lps_date ON local_pc_sessions(local_date)")
             conn.commit()
         finally:
             conn.close()
 
-    def record_session(
-        self,
-        session_id: str,
-        exe: str,
-        app_name: str,
-        win_title: str,
-        start_ms: int,
-        end_ms: int,
-        url_domain: str = "",
-        page_url: str = "",
-        fav_icon: str = "",
-    ) -> None:
+    def record_session(self, session_id, exe, app_name, win_title, start_ms, end_ms,
+                       url_domain="", page_url="", fav_icon="", window_id="", visit_id=""):
         if end_ms <= start_ms:
             return
-        local_date = datetime.fromtimestamp(start_ms / 1000.0).strftime("%Y-%m-%d")
-        conn = sqlite3.connect(str(self.db_path))
-        try:
-            conn.execute(
-                """INSERT OR REPLACE INTO local_pc_sessions(
-                    session_id, local_date, exe, app_name, start_ms, end_ms, duration_ms, win_title,
-                    url_domain, page_url, fav_icon
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    session_id,
-                    local_date,
-                    exe,
-                    app_name,
-                    start_ms,
-                    end_ms,
-                    end_ms - start_ms,
-                    win_title or "",
-                    url_domain or "",
-                    page_url or "",
-                    fav_icon or "",
-                ),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        local_date = datetime.fromtimestamp(start_ms / 1000).strftime("%Y-%m-%d")
+        payload = dict(exe=exe, app_name=app_name, win_title=win_title, window_title=win_title,
+                       url_domain=url_domain, start_ms=start_ms, end_ms=end_ms)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("""INSERT OR REPLACE INTO local_pc_sessions(
+                session_id,local_date,exe,app_name,start_ms,end_ms,duration_ms,win_title,
+                url_domain,page_url,fav_icon,window_id,visit_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (session_id, local_date, exe, app_name, start_ms, end_ms, end_ms-start_ms,
+                 win_title, url_domain, page_url, fav_icon, window_id, visit_id))
+            conn.execute("INSERT OR REPLACE INTO queue VALUES (?,?,?,?)",
+                         (session_id, "pc.focus", start_ms, json.dumps(payload, ensure_ascii=False)))
 
-    def erase_since_ms(self, cutoff_ms: int) -> int:
-        conn = sqlite3.connect(str(self.db_path))
-        try:
-            # Delete sessions starting after cutoff, and trim any overlapping session
-            cur1 = conn.execute("DELETE FROM local_pc_sessions WHERE start_ms >= ?", (cutoff_ms,))
-            removed = int(cur1.rowcount or 0)
-            overlapping = conn.execute(
-                "SELECT session_id, start_ms FROM local_pc_sessions WHERE start_ms < ? AND end_ms > ?",
-                (cutoff_ms, cutoff_ms),
-            ).fetchall()
-            for sid, s_ms in overlapping:
-                new_dur = cutoff_ms - int(s_ms)
-                if new_dur < 1500:
-                    conn.execute("DELETE FROM local_pc_sessions WHERE session_id=?", (sid,))
-                else:
-                    conn.execute(
-                        "UPDATE local_pc_sessions SET end_ms=?, duration_ms=? WHERE session_id=?",
-                        (cutoff_ms, new_dur, sid),
-                    )
-                removed += 1
-            conn.commit()
-            return removed
-        finally:
-            conn.close()
+    def erase_since_ms(self, cutoff_ms, remote_end=0, binding=""):
+        with sqlite3.connect(self.db_path) as conn:
+            n = LocalEventQueue.trim(conn, cutoff_ms)
+            deleted = conn.execute("DELETE FROM local_pc_sessions WHERE start_ms>=?", (cutoff_ms,)).rowcount
+            shortened = conn.execute("""UPDATE local_pc_sessions SET end_ms=?,duration_ms=?-start_ms
+                WHERE start_ms<? AND end_ms>?""", (cutoff_ms,cutoff_ms,cutoff_ms,cutoff_ms)).rowcount
+            if remote_end and binding:
+                conn.execute("INSERT OR IGNORE INTO erase_requests VALUES (?,?,?)", (cutoff_ms,remote_end,binding))
+        return dict(erased_queue=n, erased_local_sessions=deleted+shortened)
 
     def get_day_deep_dive(
         self,
         local_date: str,
         live_app: Optional[Tuple[Any, ...]] = None,
         live_start_ms: int = 0,
-        now_ms: int = 0,
+        now_ms: int = 0, window_id="", visit_id="",
     ) -> Dict[str, Any]:
-        conn = sqlite3.connect(str(self.db_path))
-        try:
-            rows = conn.execute(
-                """SELECT exe, app_name, win_title, start_ms, end_ms, duration_ms,
-                          COALESCE(url_domain, ''), COALESCE(page_url, ''), COALESCE(fav_icon, '')
-                   FROM local_pc_sessions
-                   WHERE local_date=?
-                   ORDER BY start_ms ASC""",
-                (local_date,),
-            ).fetchall()
-        finally:
-            conn.close()
-
-        all_rows: List[Tuple[str, str, str, int, int, int, str, str, str]] = [
-            (
-                r[0],
-                r[1],
-                r[2] or "",
-                int(r[3]),
-                int(r[4]),
-                int(r[5]),
-                r[6] or "",
-                r[7] or "",
-                r[8] or "",
-            )
-            for r in rows
-        ]
-        today_str = datetime.now().strftime("%Y-%m-%d")
-        if local_date == today_str and live_app and live_start_ms > 0 and now_ms > live_start_ms:
-            ldom = str(live_app[4]) if len(live_app) > 4 else ""
-            lurl = str(live_app[5]) if len(live_app) > 5 else ""
-            lfav = str(live_app[6]) if len(live_app) > 6 else ""
-            all_rows.append(
-                (
-                    live_app[0],
-                    live_app[1],
-                    live_app[2] or "",
-                    live_start_ms,
-                    now_ms,
-                    now_ms - live_start_ms,
-                    ldom,
-                    lurl,
-                    lfav,
-                )
-            )
-
+        day = datetime.strptime(local_date, "%Y-%m-%d")
+        lo = int(day.timestamp()*1000)
+        hi = int((day + timedelta(days=1)).timestamp()*1000)
+        with sqlite3.connect(self.db_path) as conn:
+            all_rows = conn.execute("""SELECT exe,app_name,win_title,start_ms,end_ms,url_domain,
+                page_url,fav_icon,session_id,window_id,visit_id FROM local_pc_sessions
+                WHERE start_ms<? AND end_ms>? ORDER BY start_ms""", (hi,lo)).fetchall()
+        if live_app and 0 < live_start_ms < min(now_ms, hi) and now_ms > lo:
+            all_rows.append((*live_app[:3],live_start_ms,now_ms,*live_app[4:7],
+                             f"pc-{live_start_ms}",window_id,visit_id))
+        switches = 0
+        prev_window = prev_visit = None
+        previous_end = 0
         hourly_ms = [0] * 24
         web_hourly_ms = [0] * 24
         by_exe: Dict[str, Dict[str, Any]] = {}
         by_domain: Dict[str, Dict[str, Any]] = {}
         timeline: List[Dict[str, Any]] = []
 
-        for exe, app_name, win_title, s_ms, e_ms, dur_ms, url_domain, page_url, fav_icon in all_rows:
+        for exe, app_name, win_title, s_ms, e_ms, url_domain, page_url, fav_icon, sid, wid, vid in all_rows:
+            s_ms, e_ms = max(s_ms,lo), min(e_ms,hi)
+            dur_ms = e_ms - s_ms
+            window = (exe.lower(), wid)
+            visit = (window, vid or page_url or win_title, url_domain)
+            contiguous = s_ms - previous_end < 2000
+            new_window = not contiguous or prev_window != window
+            new_visit = not contiguous or visit != prev_visit
+            switches += int(prev_window is not None and window != prev_window)
+            prev_window, prev_visit, previous_end = window, visit, e_ms
             if dur_ms <= 0:
                 continue
             low = exe.lower()
             eff_domain = url_domain.strip().lower()
-            if not eff_domain and low in BROWSER_EXES:
-                eff_domain = infer_domain_from_title(win_title)
+
 
             ent = by_exe.get(low)
             if ent is None:
@@ -380,7 +322,7 @@ class LocalStatsDB:
                 }
                 by_exe[low] = ent
             ent["duration_ms"] += dur_ms
-            ent["sessions_count"] += 1
+            ent["sessions_count"] += int(new_window)
             t_label = win_title.strip() if win_title and win_title.strip() else f"{app_name} 主窗口"
             if eff_domain and eff_domain not in t_label.lower():
                 t_label = f"[{eff_domain}] {t_label}"
@@ -403,7 +345,7 @@ class LocalStatsDB:
                 if fav_icon and not dom_ent["fav_icon"]:
                     dom_ent["fav_icon"] = fav_icon
                 dom_ent["duration_ms"] += dur_ms
-                dom_ent["visits_count"] += 1
+                dom_ent["visits_count"] += int(new_visit)
                 dom_ent["browsers"].add(app_name)
                 page_key = (win_title.strip() or page_url or eff_domain, page_url or "")
                 dom_ent["pages_map"][page_key] = dom_ent["pages_map"].get(page_key, 0) + dur_ms
@@ -425,9 +367,10 @@ class LocalStatsDB:
                         dom_ent["hourly_ms"][hr] += chunk_dur
                 cur = chunk_end if chunk_end > cur else e_ms
 
-            if dur_ms >= 3000:
+            if dur_ms > 0:
                 timeline.append(
                     {
+                        "event_id": sid,
                         "app_id": exe,
                         "exe": exe,
                         "app_name": app_name,
@@ -478,7 +421,7 @@ class LocalStatsDB:
             "date": local_date,
             "total_ms": total_ms,
             "web_total_ms": web_total_ms,
-            "switches": len(all_rows),
+            "switches": switches,
             "hourly_mins": [round(ms / 60000.0, 1) for ms in hourly_ms],
             "web_hourly_mins": [round(ms / 60000.0, 1) for ms in web_hourly_ms],
             "apps": apps_out,
@@ -493,42 +436,16 @@ class LocalStatsDB:
         live_start_ms: int = 0,
         now_ms: int = 0,
     ) -> List[Dict[str, Any]]:
-        today_dt = datetime.now()
-        dates = [(today_dt - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days - 1, -1, -1)]
-        conn = sqlite3.connect(str(self.db_path))
-        try:
-            q = ",".join("?" for _ in dates)
-            rows = conn.execute(
-                f"""SELECT local_date, app_name, SUM(duration_ms), COUNT(*)
-                    FROM local_pc_sessions
-                    WHERE local_date IN ({q})
-                    GROUP BY local_date, app_name""",
-                dates,
-            ).fetchall()
-        finally:
-            conn.close()
-
-        by_day: Dict[str, Dict[str, Any]] = {
-            d: {"date": d, "total_ms": 0, "switches": 0, "top_app": "", "top_ms": 0} for d in dates
-        }
-        for d_str, app_name, dur_sum, cnt in rows:
-            ent = by_day[d_str]
-            d_ms = int(dur_sum or 0)
-            ent["total_ms"] += d_ms
-            ent["switches"] += int(cnt or 0)
-            if d_ms > ent["top_ms"]:
-                ent["top_ms"] = d_ms
-                ent["top_app"] = app_name or ""
-
-        today_str = today_dt.strftime("%Y-%m-%d")
-        if today_str in by_day and live_app and live_start_ms > 0 and now_ms > live_start_ms:
-            live_dur = now_ms - live_start_ms
-            by_day[today_str]["total_ms"] += live_dur
-            by_day[today_str]["switches"] += 1
-            if not by_day[today_str]["top_app"]:
-                by_day[today_str]["top_app"] = live_app[1]
-
-        return [by_day[d] for d in dates]
+        today = datetime.now()
+        result = []
+        # Day views and trends must agree even for older, unsplit midnight sessions.
+        for i in range(days - 1, -1, -1):
+            d = (today - timedelta(days=i)).strftime("%Y-%m-%d")
+            dd = self.get_day_deep_dive(d, live_app, live_start_ms, now_ms)
+            top = dd["apps"][0] if dd["apps"] else {}
+            result.append(dict(date=d, total_ms=dd["total_ms"], switches=dd["switches"],
+                               top_app=top.get("app_name", ""), top_ms=top.get("duration_ms", 0)))
+        return result
 
     def vacuum(self) -> None:
         conn = sqlite3.connect(str(self.db_path))
@@ -823,6 +740,7 @@ class Win32TrayController:
         on_toggle_pause: Callable[[], None],
         on_erase_15m: Callable[[], None],
         on_quit: Callable[[], None],
+        on_suspend: Callable[[], None],
         is_paused_fn: Callable[[], bool],
     ):
         self.ico_normal_path = ico_normal_path
@@ -833,6 +751,7 @@ class Win32TrayController:
         self.on_toggle_pause = on_toggle_pause
         self.on_erase_15m = on_erase_15m
         self.on_quit = on_quit
+        self.on_suspend = on_suspend
         self.is_paused_fn = is_paused_fn
 
         self.hwnd: Optional[int] = None
@@ -950,6 +869,9 @@ class Win32TrayController:
                 elif ev == WM_RBUTTONUP:
                     self._show_context_menu()
                     return 0
+            elif msg == 0x0218 and wparam == 0x0004:  # WM_POWERBROADCAST / PBT_APMSUSPEND
+                self.on_suspend()
+                return 1
             elif msg == WM_DESTROY:
                 u32.PostQuitMessage(0)
                 return 0
@@ -977,7 +899,7 @@ class Win32TrayController:
         nid.uID = 1
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
         nid.uCallbackMessage = WM_TRAYICON
-        nid.hIcon = self._hicon_normal
+        nid.hIcon = self._hicon_paused if self.is_paused_fn() else self._hicon_normal
         nid.szTip = ""
         sh32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
 
@@ -1040,9 +962,20 @@ class KnowMeDesktopApp:
         self.queue = LocalEventQueue(self.queue_db_path)
         self.stats_db = LocalStatsDB(self.queue_db_path)
 
+        self._capture_lock = threading.RLock()
+        self._upload_lock = threading.Lock()
+        self._sync_event = threading.Event()
+        self._journal_event = threading.Event()
+        self._pending_erases = len(self.queue.pending_erases())
+        self._last_sample = 0
+        self._last_confirmed = int(time.time()*1000)
+        self._session_since = 0
+        self._window_id = self._visit_id = ""
+        self.media_active = False
+        self.idle_cutoff_s = IDLE_CUTOFF_S
         self.running = True
         self.start_minimized = start_minimized
-        self.paused_until_s = 0.0
+        self.paused_until_s = float(self.cfg.get("paused_until_s") or 0)
         self.cur_app: Optional[Tuple[str, str, str, str, str, str, str]] = None
         self.cur_start_ms: int = 0
         self.idle_s: float = 0.0
@@ -1053,15 +986,10 @@ class KnowMeDesktopApp:
 
         # Live Browser Extension State (pushed from Chrome/Edge MV3 service worker)
         self._browser_lock = threading.Lock()
-        self._browser_ext: Dict[str, Any] = {
-            "browser": "",
-            "domain": "",
-            "url": "",
-            "title": "",
-            "fav_icon": "",
-            "audible": False,
-            "ts_ms": 0,
-        }
+        self._browser_ext = BrowserReports()
+        self._browser_fg = ""
+        self._candidate = None
+        self.probe = MediaProbe()
 
         # Zero-lag in-memory snapshot updated on background worker thread
         self._ram_today_date: str = ""
@@ -1106,6 +1034,7 @@ class KnowMeDesktopApp:
             on_toggle_pause=lambda: self.set_pause_minutes(0 if self.is_paused() else 30),
             on_erase_15m=lambda: self.erase_recent_minutes(15),
             on_quit=self.quit_app,
+            on_suspend=self._suspend,
             is_paused_fn=self.is_paused,
         )
 
@@ -1168,6 +1097,7 @@ class KnowMeDesktopApp:
             "journal_dir": "",
             "theme": "dark",
             "daily_goal_hours": 6.0,
+            "media_limit_min": 120,
             "blacklist_exes": [],
             "blacklist_keywords": [],
             "selected_icon": "01-xiaohei-timekeeper",
@@ -1183,7 +1113,8 @@ class KnowMeDesktopApp:
         return defaults
 
     def _save_cfg(self) -> None:
-        self.cfg_path.write_text(json.dumps(self.cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        with journal_store.LOCK:
+            journal_store.atomic_text(self.cfg_path, json.dumps(self.cfg, ensure_ascii=False, indent=2))
 
     def get_storage_info(self) -> Dict[str, Any]:
         db_bytes = 0
@@ -1382,64 +1313,35 @@ class KnowMeDesktopApp:
     def is_paused(self) -> bool:
         return time.time() < self.paused_until_s
 
-    def set_pause_minutes(self, minutes: int) -> None:
-        now_ms = int(time.time() * 1000)
-        if minutes <= 0:
-            self.paused_until_s = 0.0
-        else:
-            self._close_session(now_ms)
-            self.paused_until_s = time.time() + minutes * 60.0
-        self.tray.refresh_state(
-            "KnowMe · 已暂停记录" if self.is_paused() else "KnowMe · 正在记录电脑专注"
-        )
+    def set_pause_minutes(self, minutes):
+        with self._capture_lock:
+            now = time.time()
+            if minutes > 0:
+                self._close_session(int(now * 1000))
+            self.paused_until_s = now + minutes * 60 if minutes > 0 else 0
+            self.cfg["paused_until_s"] = self.paused_until_s
+            self._save_cfg()
+            self.tray.refresh_state()
 
-    def erase_recent_minutes(self, minutes: int) -> Dict[str, int]:
-        now_ms = int(time.time() * 1000)
-        cutoff_ms = now_ms - max(1, minutes) * 60_000
-        if self.cur_app is not None:
-            if self.cur_start_ms >= cutoff_ms:
-                self.cur_app = None
-                self.cur_start_ms = 0
-            else:
-                # Close part before cutoff and drop after cutoff
-                exe_n, fr_n, title_n, _fp, dom_n, url_n, fav_n = self.cur_app
-                if cutoff_ms - self.cur_start_ms >= 1500:
-                    ev_id = f"pc-{self.cur_start_ms}"
-                    self.queue.enqueue(
-                        ev_id,
-                        "pc.focus",
-                        self.cur_start_ms,
-                        {
-                            "exe": exe_n,
-                            "app_name": fr_n,
-                            "win_title": title_n,
-                            "window_title": title_n,
-                            "url_domain": dom_n,
-                            "start_ms": self.cur_start_ms,
-                            "end_ms": cutoff_ms,
-                        },
-                    )
-                    self.stats_db.record_session(
-                        ev_id, exe_n, fr_n, title_n, self.cur_start_ms, cutoff_ms, dom_n, url_n, fav_n
-                    )
-                self.cur_app = None
-                self.cur_start_ms = 0
-        q_del = self.queue.erase_since_ms(cutoff_ms)
-        s_del = self.stats_db.erase_since_ms(cutoff_ms)
-        self._refresh_ram_snapshot()
-        return {"erased_queue": q_del, "erased_local_sessions": s_del}
-
-    def manual_sync_now(self) -> None:
-        def _job() -> None:
-            now_ms = int(time.time() * 1000)
-            self._checkpoint_current_session(now_ms)
-            ok = flush_once(self.queue, self.cfg, self.log)
-            if ok:
-                self.last_sync_ok_str = datetime.now().strftime("%H:%M:%S")
+    def erase_recent_minutes(self, minutes, remote=False):
+        binding = erase_binding(self.cfg) if remote else ""
+        if remote and (not binding or not self.cfg.get("private_token")):
+            return dict(ok=False, error="请先配置服务器和本机同步信息")
+        # Wait for the in-flight batch before applying an erasure. Never block sampling on HTTP.
+        with self._upload_lock, self._capture_lock:
+            now = int(time.time() * 1000)
+            cutoff = now - max(1, minutes)*60_000
+            self._close_session(cutoff)
+            self._last_confirmed = now
+            result = self.stats_db.erase_since_ms(cutoff, now if remote else 0, binding)
+            self._pending_erases = len(self.queue.pending_erases())
             self._refresh_ram_snapshot()
-            sync_local_journal_if_configured(self.cfg, self.log)
+        self._sync_event.set()
+        return dict(ok=True, pending_remote_erases=self._pending_erases, **result)
 
-        threading.Thread(target=_job, daemon=True).start()
+    def manual_sync_now(self):
+        self._sync_event.set()
+        self._journal_event.set()
 
     def apply_candidate_icon(self, slug: str) -> bool:
         """Hot-swap the active app & tray icon among the 5 generated candidate icons."""
@@ -1963,12 +1865,9 @@ class KnowMeDesktopApp:
         if not self.running:
             return
         self.running = False
-        now_ms = int(time.time() * 1000)
-        self._close_session(now_ms)
-        try:
-            flush_once(self.queue, self.cfg, self.log)
-        except Exception:
-            pass
+        with self._capture_lock:
+            self._close_session(int(time.time()*1000))
+        self.probe.stop()
         self.tray.stop()
         try:
             if self.hud_win:
@@ -1994,181 +1893,232 @@ class KnowMeDesktopApp:
                 return p
         return Path(__file__).resolve().parent / "browser_extension"
 
-    def update_browser_event(self, payload: Dict[str, Any]) -> None:
+    def update_browser_event(self, payload):
         with self._browser_lock:
-            self._browser_ext = {
-                "browser": str(payload.get("browser") or ""),
-                "domain": str(payload.get("domain") or "").lower().strip(),
-                "url": str(payload.get("url") or "").strip(),
-                "title": str(payload.get("title") or "").strip(),
-                "fav_icon": str(payload.get("fav_icon") or "").strip(),
-                "audible": bool(payload.get("audible")),
-                "ts_ms": int(time.time() * 1000),
-            }
+            self._browser_ext.add(payload, int(time.time()*1000))
 
-    def get_browser_ext_snapshot(self) -> Dict[str, Any]:
+    def get_browser_ext_snapshot(self):
         with self._browser_lock:
-            snap = dict(self._browser_ext)
-        age_ms = int(time.time() * 1000) - int(snap.get("ts_ms") or 0)
-        snap["connected"] = 0 <= age_ms <= 45_000 and int(snap.get("ts_ms") or 0) > 0
-        snap["ext_dir"] = str(self.get_browser_extension_dir())
-        return snap
+            snap = self._browser_ext.read(int(time.time()*1000), self._browser_fg, False)
+        return {k: snap.get(k) for k in ("connected", "browser", "audible")} | {
+            "ext_dir": str(self.get_browser_extension_dir())}
 
-    def _close_session(self, now_ms: int) -> None:
-        if self.cur_app is not None and now_ms - self.cur_start_ms >= 1500:
-            exe_name, friendly, title, full_path, url_domain, page_url, fav_icon = self.cur_app
-            if full_path:
-                register_exe_path(exe_name, full_path)
-            ev_id = f"pc-{self.cur_start_ms}"
-            self.queue.enqueue(
-                ev_id,
-                "pc.focus",
-                self.cur_start_ms,
-                {
-                    "exe": exe_name,
-                    "app_name": friendly,
-                    "win_title": title,
-                    "window_title": title,
-                    "url_domain": url_domain,
-                    "start_ms": self.cur_start_ms,
-                    "end_ms": now_ms,
-                },
-            )
-            self.stats_db.record_session(
-                ev_id, exe_name, friendly, title, self.cur_start_ms, now_ms, url_domain, page_url, fav_icon
-            )
+    def _describe_window(self, raw, now, foreground):
+        exe, friendly, title, path = raw
+        low = exe.lower()
+        if low in {s.lower().strip() for s in self.cfg.get("blacklist_exes", [])}:
+            return None
+        ext = {}
+        domain = page = icon = visit = ""
+        if low in BROWSER_EXES:
+            with self._browser_lock:
+                ext = self._browser_ext.read(now, low, foreground)
+            if ext.get("tab_id") == -1:
+                return None
+            if ext.get("connected"):
+                domain = ext["domain"]
+                title = ext["title"] or title
+                page, icon = ext["url"], ext["fav_icon"]
+                visit = str(ext.get("tab_id")) + ":" + (ext["navigation_id"] or page)
+            else:
+                domain = infer_domain_from_title(title)
+                visit = title
+            if is_domain_blacklisted(domain, set(self.cfg.get("blacklist_domains", []))):
+                return None
+        keywords = (*DEFAULT_PRIVACY_KEYWORDS, *self.cfg.get("blacklist_keywords", []))
+        if raw[2] == "[隐私窗口已脱敏]" or any(k and k.lower() in (raw[2] + "\n" + title).lower() for k in keywords):
+            title, domain, page, icon, visit = "[隐私窗口已脱敏]", "", "", "", ""
+        return (exe, friendly, title[:140], path, domain, page, icon), visit, ext
+
+    def _close_session(self, now_ms):
+        if self.cur_app and now_ms > self.cur_start_ms:
+            exe, friendly, title, path, domain, page, icon = self.cur_app
+            if path:
+                register_exe_path(exe, path)
+            start = self.cur_start_ms
+            while start < now_ms:
+                day = datetime.fromtimestamp(start/1000)
+                midnight = (day + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+                end = min(now_ms, int(midnight.timestamp()*1000))
+                self.stats_db.record_session(f"pc-{start}", exe, friendly, title, start, end,
+                                             domain, page, icon, self._window_id, self._visit_id)
+                start = end
             self._refresh_ram_snapshot()
         self.cur_app = None
-        self.cur_start_ms = 0
+        self.cur_start_ms = self._session_since = 0
 
-    def _checkpoint_current_session(self, now_ms: int) -> None:
-        if self.cur_app is not None and now_ms - self.cur_start_ms >= 2000:
-            active = self.cur_app
+    def _checkpoint_current_session(self, now_ms):
+        if self.cur_app and now_ms > self.cur_start_ms:
+            active, since = self.cur_app, self._session_since
             self._close_session(now_ms)
-            self.cur_app = active
+            self.cur_app, self._session_since = active, since
             self.cur_start_ms = now_ms
 
-    def _start_collector_worker(self) -> None:
-        def _loop() -> None:
-            last_flush = 0.0
-            last_hb = 0.0
-            last_journal = 0.0
-            last_ram_refresh = 0.0
-            while self.running:
-                now_s = time.time()
-                now_ms = int(now_s * 1000)
+    def _stop_activity(self, now, code, label):
+        self._close_session(now)
+        self.state_code, self.state_label = code, label
+        self.media_active = False
+        self._candidate = None
+
+    def _rollback_idle(self, now):
+        cutoff = self._last_confirmed
+        if self.cur_app and self.cur_start_ms > cutoff:
+            self.stats_db.erase_since_ms(cutoff)
+            self._refresh_ram_snapshot()
+        self._close_session(cutoff)
+        self._last_confirmed = now
+
+    def _sample(self, now):
+        if self._last_sample and (now < self._last_sample or now - self._last_sample > 8000):
+            # Suspend, clock jump or a stalled collector: never bill the gap.
+            self._stop_activity(self._last_sample, "idle", "等待恢复")
+            self._last_confirmed = now
+        self._last_sample = now
+        if self.is_paused():
+            self._stop_activity(now, "paused", "已暂停专注记录")
+            self._last_confirmed = now
+            return
+        if self.paused_until_s:
+            self.set_pause_minutes(0)
+        self.is_locked = is_workstation_locked()
+        if self.is_locked:
+            self._stop_activity(now, "locked", "工作站已锁屏")
+            self._last_confirmed = now
+            return
+        media = self.probe.snapshot()
+        self.idle_s = min(get_idle_seconds(), max(0, now - media["gamepad_ms"])/1000)
+        last_input = now - round(self.idle_s*1000)
+        self._last_confirmed = max(self._last_confirmed, last_input)
+        raw = get_foreground_app_detail()
+        self._browser_fg = raw[0].lower() if raw and raw[0].lower() in BROWSER_EXES else ""
+        described = self._describe_window(raw, now, True) if raw else None
+        if not described:
+            if raw:
+                self._last_confirmed = now
+            self._stop_activity(now, "excluded" if raw else "idle",
+                                "已排除记录" if raw else "当前无可记录窗口")
+            return
+        app, visit, ext = described
+        exe = app[0].lower()
+        wid = foreground_id()
+        self.idle_cutoff_s = 900 if is_reading(exe, app[2]) else IDLE_CUTOFF_S
+        limit = int(self.cfg.get("media_limit_min", 120)) * 60
+        self.media_active = False
+        if self.idle_s >= limit:
+            self._stop_activity(now, "idle", "已达到无操作计时上限")
+            return
+        playing = is_playing(exe, app[4], ext, media, exe in BROWSER_EXES)
+        if playing:
+            self._last_confirmed = now
+            self._candidate = None
+            self.media_active = self.idle_s >= IDLE_CUTOFF_S
+        else:
+            candidates = []
+            for other, window in media["visible"].items():
+                if other == exe:
+                    continue
+                alt = self._describe_window(window, now, False)
+                if alt and is_playing(other, alt[0][4], alt[2], media, other in BROWSER_EXES):
+                    candidates.append((other, alt))
+            if len(candidates) == 1:
+                other, alt = candidates[0]
+                key = (other, alt[1])
+                if not self._candidate or self._candidate[0] != key:
+                    self._candidate = (key, now)
+                if self.idle_s >= IDLE_CUTOFF_S:
+                    if not self.cur_app or self._window_id != "video:" + other:
+                        start = max(self._candidate[1], self._last_confirmed)
+                        self._rollback_idle(now)
+                        self.cur_start_ms = self._session_since = start
+                    app, visit, ext = alt
+                    wid = "video:" + other
+                    self._last_confirmed = now
+                    self.media_active = True
+            else:
+                self._candidate = None
+            if not self.media_active and self.idle_s >= self.idle_cutoff_s:
+                self._rollback_idle(now)
+                self._stop_activity(now, "idle", "键鼠闲置，已停止计时")
+                return
+        if self.cur_app and (app != self.cur_app or visit != self._visit_id or wid != self._window_id):
+            since = self._session_since if wid == self._window_id and visit == self._visit_id else now
+            self._close_session(now)
+            self._session_since = since
+        if not self.cur_app:
+            self.cur_start_ms = self.cur_start_ms or now
+            self._session_since = self._session_since or now
+        self.cur_app, self._window_id, self._visit_id = app, wid, visit
+        self.state_code = "active"
+        self.state_label = ("影音保活中 · " if self.media_active else "") + (app[4] or app[1])
+        if now - self.cur_start_ms >= 15000:
+            self._checkpoint_current_session(now)
+
+    def _suspend(self):
+        with self._capture_lock:
+            now = int(time.time()*1000)
+            self._stop_activity(now, "idle", "已休眠")
+            self._last_confirmed = now
+
+    def _upload_once(self):
+        with self._upload_lock:
+            cfg = self.cfg.copy()
+            for start, end, binding in self.queue.pending_erases():
                 try:
-                    if now_s - last_ram_refresh >= 3.0:
-                        self._refresh_ram_snapshot()
-                        last_ram_refresh = now_s
+                    acknowledged = send_erase(cfg, start, end, binding)
+                except (OSError, ValueError) as exc:
+                    self.log.warning("Remote erase pending: %s", exc)
+                    break
+                if acknowledged:
+                    self.queue.complete_erase(start, end)
+                    self._pending_erases = len(self.queue.pending_erases())
+                    self._journal_event.set()
+            # A late reader/idle decision may still retract the most recent intervals.
+            through = min(self._last_confirmed, int(time.time()*1000) - 300000)
+            for _ in range(5):
+                if not self.queue.peek_batch(1, through):
+                    break
+                if not flush_once(self.queue, cfg, self.log, through):
+                    break
+                self.last_sync_ok_str = datetime.now().strftime("%H:%M:%S")
 
-                    if self.is_paused():
-                        self._close_session(now_ms)
-                        self.state_code = "paused"
-                        self.state_label = "已暂停专注记录"
-                    else:
-                        locked = is_workstation_locked()
-                        idle_s = get_idle_seconds()
-                        self.is_locked = locked
-                        self.idle_s = idle_s
-                        bl_exes = {str(x).lower().strip() for x in self.cfg.get("blacklist_exes", []) if x}
-                        bl_kws = [str(x) for x in self.cfg.get("blacklist_keywords", []) if x]
-                        bl_domains = {str(x).lower().strip() for x in self.cfg.get("blacklist_domains", []) if x}
-
-                        ext_snap = self.get_browser_ext_snapshot()
-                        ext_fresh = bool(ext_snap["connected"]) and (now_ms - int(ext_snap["ts_ms"])) <= 25_000
-
-                        fg_raw = None if locked else get_foreground_app_detail(bl_exes, bl_kws)
-                        is_browser_fg = bool(fg_raw and fg_raw[0].lower() in BROWSER_EXES)
-                        audible_keepalive = is_browser_fg and ext_fresh and bool(ext_snap.get("audible"))
-
-                        if locked or (idle_s >= IDLE_CUTOFF_S and not audible_keepalive) or fg_raw is None:
-                            active_app = None
-                        else:
-                            exe_n, fr_n, title_n, fp_n = fg_raw
-                            dom_n, url_n, fav_n = "", "", ""
-                            if is_browser_fg and title_n != "[隐私窗口已脱敏]":
-                                if ext_fresh and (ext_snap["domain"] or ext_snap["title"]):
-                                    dom_n = ext_snap["domain"]
-                                    url_n = ext_snap["url"]
-                                    fav_n = ext_snap["fav_icon"]
-                                    if ext_snap["title"]:
-                                        # Respect privacy keywords on extension title as well
-                                        t_cand = ext_snap["title"]
-                                        if any(kw.lower() in t_cand.lower() for kw in bl_kws if kw):
-                                            title_n = "[隐私网页已脱敏]"
-                                            dom_n, url_n, fav_n = "", "", ""
-                                        else:
-                                            title_n = t_cand[:140]
-                                if not dom_n:
-                                    dom_n = infer_domain_from_title(title_n)
-
-                            if dom_n and is_domain_blacklisted(dom_n, bl_domains):
-                                active_app = None
-                            else:
-                                active_app = (exe_n, fr_n, title_n, fp_n, dom_n, url_n, fav_n)
-
-                        if active_app is None:
-                            self._close_session(now_ms)
-                            self.state_code = "locked" if locked else "idle"
-                            self.state_label = "工作站已锁屏" if locked else "键鼠静置满 5 分钟 (已自动截断)"
-                        else:
-                            if active_app[3]:
-                                register_exe_path(active_app[0], active_app[3])
-                            self.state_code = "active"
-                            self.state_label = (
-                                f"{active_app[1]} · {active_app[4]}" if active_app[4] else active_app[1]
-                            )
-                            if self.cur_app is None:
-                                self.cur_app = active_app
-                                self.cur_start_ms = now_ms
-                            elif (self.cur_app[0], self.cur_app[1], self.cur_app[4]) != (
-                                active_app[0],
-                                active_app[1],
-                                active_app[4],
-                            ):
-                                # App OR website domain changed -> split session immediately!
-                                self._close_session(now_ms)
-                                self.cur_app = active_app
-                                self.cur_start_ms = now_ms
-                            else:
-                                # Same app & domain: split if webpage title/URL changed after >= 3s
-                                if (
-                                    (active_app[2] != self.cur_app[2] or active_app[5] != self.cur_app[5])
-                                    and (now_ms - self.cur_start_ms) >= 3000
-                                ):
-                                    self._close_session(now_ms)
-                                    self.cur_app = active_app
-                                    self.cur_start_ms = now_ms
-                                else:
-                                    if active_app[2]:
-                                        self.cur_app = active_app
-                                    if (now_ms - self.cur_start_ms) >= int(CHECKPOINT_MAX_S * 1000):
-                                        self._checkpoint_current_session(now_ms)
-
-                    if now_s - last_hb >= 300.0:
-                        st_code = "paused" if self.is_paused() else ("active_focus" if self.cur_app else "locked_or_idle")
-                        self.queue.enqueue(
-                            f"win-hb-{now_ms}",
-                            "collector.status",
-                            now_ms,
-                            {"state": st_code, "queue_depth": self.queue.count(), "idle_s": round(self.idle_s, 1)},
-                        )
-                        last_hb = now_s
-
-                    if now_s - last_flush >= FLUSH_INTERVAL_S:
-                        if flush_once(self.queue, self.cfg, self.log):
-                            self.last_sync_ok_str = datetime.now().strftime("%H:%M:%S")
-                        last_flush = now_s
-
-                    if now_s - last_journal >= JOURNAL_SYNC_INTERVAL_S:
-                        sync_local_journal_if_configured(self.cfg, self.log)
-                        last_journal = now_s
+    def _start_collector_worker(self):
+        def worker(job, signal, interval):
+            while self.running:
+                try:
+                    job()
                 except Exception as exc:
-                    self.log.exception("Desktop v2 collector loop error: %s", exc)
-                time.sleep(1.0)
+                    self.log.warning("Background sync: %s", exc)
+                signal.wait(interval)
+                signal.clear()
 
-        threading.Thread(target=_loop, daemon=True).start()
+        def journal():
+            sync_local_journal_if_configured(self.cfg.copy(), self.log)
+
+        def sample():
+            last_hb = last_refresh = 0
+            while self.running:
+                try:
+                    with self._capture_lock:
+                        if not self.running:
+                            break
+                        now = int(time.time()*1000)
+                        self._sample(now)
+                        if now - last_hb >= 300000:
+                            self.queue.enqueue(f"win-hb-{now}", "collector.status", now, {
+                                "state": self.state_code, "queue_depth": self.queue.count(),
+                                "idle_s": round(self.idle_s, 1)})
+                            last_hb = now
+                        if now - last_refresh >= 5000:
+                            self._refresh_ram_snapshot()
+                            last_refresh = now
+                except Exception:
+                    self.log.exception("Activity sampler failed")
+                time.sleep(0.5)
+
+        self.probe.start()
+        threading.Thread(target=sample, daemon=True).start()
+        threading.Thread(target=worker, args=(self._upload_once, self._sync_event, FLUSH_INTERVAL_S), daemon=True).start()
+        threading.Thread(target=worker, args=(journal, self._journal_event, JOURNAL_SYNC_INTERVAL_S), daemon=True).start()
 
     def _start_wake_listener(self) -> None:
         if os.name != "nt":
@@ -2289,34 +2239,32 @@ class KnowMeDesktopApp:
                 qs = urllib.parse.parse_qs(parsed.query)
 
                 if path == "/api/local/state":
-                    now_ms = int(time.time() * 1000)
-                    today = datetime.now().strftime("%Y-%m-%d")
-                    if app_ref._ram_today_date != today:
-                        app_ref._refresh_ram_snapshot()
-                    cur_dur = (now_ms - app_ref.cur_start_ms) if (app_ref.cur_app and app_ref.cur_start_ms > 0) else 0
-                    rem_pause = max(0, int(app_ref.paused_until_s - time.time())) if app_ref.is_paused() else 0
-
-                    # Pure RAM merge (< 0.1ms, zero SQLite queries!)
-                    top_apps = [dict(a) for a in app_ref._ram_top_apps]
-                    if app_ref.cur_app and cur_dur > 0:
-                        cur_exe_low = app_ref.cur_app[0].lower()
-                        matched = False
-                        for a in top_apps:
-                            if a["exe"].lower() == cur_exe_low:
-                                a["duration_ms"] = int(a["duration_ms"]) + cur_dur
-                                matched = True
-                                break
-                        if not matched:
-                            top_apps.append({
-                                "exe": app_ref.cur_app[0],
-                                "app_id": app_ref.cur_app[0],
-                                "app_name": app_ref.cur_app[1],
-                                "duration_ms": cur_dur,
-                            })
-                        top_apps.sort(key=lambda x: x["duration_ms"], reverse=True)
-
-                    self._send_json(
-                        {
+                    with app_ref._capture_lock:
+                        now_ms = int(time.time() * 1000)
+                        today = datetime.now().strftime("%Y-%m-%d")
+                        if app_ref._ram_today_date != today:
+                            app_ref._refresh_ram_snapshot()
+                        midnight = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()*1000)
+                        cur_dur = max(0, now_ms - max(midnight, app_ref.cur_start_ms)) if (app_ref.cur_app and app_ref.cur_start_ms > 0) else 0
+                        rem_pause = max(0, int(app_ref.paused_until_s - time.time())) if app_ref.is_paused() else 0
+                        top_apps = [dict(a) for a in app_ref._ram_top_apps]
+                        if app_ref.cur_app and cur_dur > 0:
+                            cur_exe_low = app_ref.cur_app[0].lower()
+                            matched = False
+                            for a in top_apps:
+                                if a["exe"].lower() == cur_exe_low:
+                                    a["duration_ms"] = int(a["duration_ms"]) + cur_dur
+                                    matched = True
+                                    break
+                            if not matched:
+                                top_apps.append({
+                                    "exe": app_ref.cur_app[0],
+                                    "app_id": app_ref.cur_app[0],
+                                    "app_name": app_ref.cur_app[1],
+                                    "duration_ms": cur_dur,
+                                })
+                            top_apps.sort(key=lambda x: x["duration_ms"], reverse=True)
+                        snapshot = {
                             "ok": True,
                             "version": APP_VERSION,
                             "state_code": app_ref.state_code,
@@ -2324,14 +2272,14 @@ class KnowMeDesktopApp:
                             "paused": app_ref.is_paused(),
                             "paused_rem_s": rem_pause,
                             "idle_s": round(app_ref.idle_s, 1),
-                            "idle_cutoff_s": IDLE_CUTOFF_S,
+                            "idle_cutoff_s": app_ref.idle_cutoff_s,
                             "cur_app": {
                                 "exe": app_ref.cur_app[0],
                                 "app_name": app_ref.cur_app[1],
                                 "win_title": app_ref.cur_app[2],
                                 "url_domain": app_ref.cur_app[4],
                                 "fav_icon": app_ref.cur_app[6],
-                                "cur_dur_ms": cur_dur,
+                                "cur_dur_ms": max(0, now_ms - app_ref._session_since) if app_ref._session_since else 0,
                             }
                             if app_ref.cur_app
                             else None,
@@ -2339,22 +2287,25 @@ class KnowMeDesktopApp:
                             "queue_depth": app_ref._ram_queue_depth,
                             "last_sync_ok": app_ref.last_sync_ok_str,
                             "today_total_ms": app_ref._ram_today_base_ms + cur_dur,
-                            "switches_today": app_ref._ram_today_switches + (1 if cur_dur > 0 else 0),
+                            "switches_today": app_ref._ram_today_switches,
                             "top_apps_short": top_apps[:4],
                             "is_maximized": app_ref._is_maximized,
                             "theme": app_ref.cfg.get("theme", "dark"),
                             "daily_goal_hours": float(app_ref.cfg.get("daily_goal_hours", 6.0)),
                             "selected_icon": app_ref.cfg.get("selected_icon", "01-xiaohei-timekeeper"),
                             "server_configured": bool(app_ref.cfg.get("private_url") and app_ref.cfg.get("private_token")),
-                            "pending_nav": app_ref.pop_ui_nav(),
+                            "pending_nav": None if qs.get("hud") else app_ref.pop_ui_nav(),
+                            "pending_remote_erases": app_ref._pending_erases,
+                            "media_active": app_ref.media_active,
                         }
-                    )
+                    self._send_json(snapshot)
                     return
 
                 if path == "/api/local/pc_day":
                     d_str = (qs.get("date") or [datetime.now().strftime("%Y-%m-%d")])[0]
                     now_ms = int(time.time() * 1000)
-                    dd = app_ref.stats_db.get_day_deep_dive(d_str, app_ref.cur_app, app_ref.cur_start_ms, now_ms)
+                    dd = app_ref.stats_db.get_day_deep_dive(d_str, app_ref.cur_app, app_ref.cur_start_ms, now_ms,
+                                                        app_ref._window_id, app_ref._visit_id)
                     self._send_json({"ok": True, **dd})
                     return
 
@@ -2386,57 +2337,18 @@ class KnowMeDesktopApp:
                 if path == "/api/local/journal":
                     d_str = (qs.get("date") or [datetime.now().strftime("%Y-%m-%d")])[0]
                     jdir = (app_ref.cfg.get("journal_dir") or "").strip()
-                    local_md = ""
-                    local_file_path = ""
-                    if jdir:
-                        jf = Path(jdir) / f"{d_str}.md"
-                        local_file_path = str(jf)
-                        if jf.is_file():
-                            local_md = jf.read_text(encoding="utf-8")
-
-                    auto_block = ""
-                    remote_md = ""
-                    priv_base = (app_ref.cfg.get("private_url") or "").strip().rstrip("/")
-                    priv_tok = (app_ref.cfg.get("private_token") or "").strip()
-                    if priv_base and priv_tok:
+                    jdir = jdir or str(app_ref.data_dir / "journals")
+                    remote = {}
+                    cfg = app_ref.cfg
+                    if cfg.get("private_url") and cfg.get("private_token"):
                         try:
-                            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-                            req = urllib.request.Request(
-                                f"{priv_base}/api/v1/journal/{d_str}?fmt=json",
-                                headers={"X-Token": priv_tok},
-                            )
-                            with opener.open(req, timeout=10) as r:
-                                jd = json.loads(r.read().decode("utf-8"))
-                                auto_block = jd.get("auto_block", "")
-                                remote_md = jd.get("markdown", "")
+                            remote = fetch_journal(cfg, d_str)
                         except Exception:
-                            pass
-
-                    # Split handwritten note vs KNOWME:AUTO block cleanly
-                    src_md = local_md or remote_md
-                    handwritten = ""
-                    s_tag, e_tag = "<!-- KNOWME:AUTO:START -->", "<!-- KNOWME:AUTO:END -->"
-                    if src_md:
-                        i1, i2 = src_md.find(s_tag), src_md.find(e_tag)
-                        if 0 <= i1 < i2:
-                            if not auto_block:
-                                auto_block = src_md[i1 : i2 + len(e_tag)]
-                            after = src_md[i2 + len(e_tag) :].strip()
-                            handwritten = after
-                        else:
-                            handwritten = src_md
-
-                    self._send_json(
-                        {
-                            "ok": True,
-                            "date": d_str,
-                            "journal_dir": jdir,
-                            "file_path": local_file_path,
-                            "has_local_file": bool(local_md),
-                            "auto_block": auto_block,
-                            "handwritten": handwritten,
-                        }
-                    )
+                            app_ref.log.info("Journal offline: %s", d_str)
+                    try:
+                        self._send_json(journal_store.inspect_file(jdir, d_str, remote))
+                    except (ValueError, OSError) as exc:
+                        self._send_json({"ok": False, "error": str(exc)})
                     return
 
                 if path == "/api/local/icons_gallery":
@@ -2550,7 +2462,7 @@ class KnowMeDesktopApp:
 
                 if path == "/api/local/erase":
                     mins = int(body.get("minutes", 15))
-                    res = app_ref.erase_recent_minutes(mins)
+                    res = app_ref.erase_recent_minutes(mins, remote=body.get("remote") is True)
                     self._send_json({"ok": True, **res})
                     return
 
@@ -2569,6 +2481,7 @@ class KnowMeDesktopApp:
                         "journal_dir",
                         "theme",
                         "daily_goal_hours",
+                        "media_limit_min",
                         "blacklist_exes",
                         "blacklist_keywords",
                         "blacklist_domains",
@@ -2592,7 +2505,8 @@ class KnowMeDesktopApp:
                         self._send_json({"ok": False, "error": "请选择有效的目标目录"}, 400)
                         return
                     try:
-                        res = app_ref.migrate_storage_dir(new_dir)
+                        with app_ref._upload_lock, app_ref._capture_lock:
+                            res = app_ref.migrate_storage_dir(new_dir)
                         self._send_json(res)
                     except Exception as exc:
                         self._send_json({"ok": False, "error": str(exc)}, 500)
@@ -2632,26 +2546,19 @@ class KnowMeDesktopApp:
 
                 if path == "/api/local/journal":
                     d_str = str(body.get("date") or datetime.now().strftime("%Y-%m-%d"))
-                    notes = str(body.get("handwritten") or "").strip()
-                    auto_block = str(body.get("auto_block") or "").strip()
                     jdir = (app_ref.cfg.get("journal_dir") or "").strip()
-                    if not jdir:
-                        default_jdir = app_ref.data_dir / "journals"
-                        default_jdir.mkdir(parents=True, exist_ok=True)
-                        jdir = str(default_jdir)
-                        app_ref.cfg["journal_dir"] = jdir
-                        app_ref._save_cfg()
-                    target_dir = Path(jdir)
-                    target_dir.mkdir(parents=True, exist_ok=True)
-                    jf = target_dir / f"{d_str}.md"
-                    header = f"# {d_str} 个人记忆日志"
-                    parts = [header]
-                    if auto_block:
-                        parts.append(auto_block)
-                    if notes:
-                        parts.append(notes)
-                    jf.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
-                    self._send_json({"ok": True, "file_path": str(jf), "journal_dir": jdir})
+                    try:
+                        res = journal_store.save(
+                            jdir or str(app_ref.data_dir / "journals"), d_str,
+                            str(body.get("handwritten") or ""), body.get("expected_revision", body.get("revision")),
+                            body.get("auto_block", "")
+                        )
+                        if res["ok"] and not jdir:
+                            app_ref.cfg["journal_dir"] = res["journal_dir"]
+                            app_ref._save_cfg()
+                    except (ValueError, OSError) as exc:
+                        res = {"ok": False, "error": str(exc)}
+                    self._send_json(res)
                     return
 
                 if path == "/api/local/open_path":
@@ -2696,6 +2603,7 @@ class KnowMeDesktopApp:
         if srv is None:
             srv = ThreadingHTTPServer(("127.0.0.1", 0), BridgeHandler)
         port = int(srv.server_address[1])
+        self._bridge_server = srv
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         return port
 
@@ -2740,7 +2648,10 @@ class KnowMeDesktopApp:
             self._start_collector_worker()
             self._start_wake_listener()
 
-        webview.start(_on_started, gui="edgechromium", debug=False)
+        profile = self.data_dir / "desktop_profile"
+        profile.mkdir(parents=True, exist_ok=True)
+        webview.start(_on_started, gui="edgechromium", debug=False,
+                      private_mode=False, storage_path=str(profile))
 
     def _on_main_closing(self) -> bool:
         if self.running:
