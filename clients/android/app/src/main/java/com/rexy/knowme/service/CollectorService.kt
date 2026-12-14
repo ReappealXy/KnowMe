@@ -197,7 +197,8 @@ class CollectorService : Service() {
             locationTracker?.refreshPauseState()
 
             val now = System.currentTimeMillis()
-            if (forceManual || now - lastUsageScanMs >= 15 * 60_000L) {
+            val usageInterval = if (UsageAssistService.connected != null) 120_000L else 15 * 60_000L
+            if (forceManual || now - lastUsageScanMs >= usageInterval) {
                 UsageEventsTracker.collectIncremental(this)
                 lastUsageScanMs = now
             }

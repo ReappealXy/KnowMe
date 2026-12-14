@@ -1,48 +1,46 @@
 (function (root) {
   "use strict";
 
-  function sessionKey(row) {
-    const source = String(row.source_id || "pc");
-    const eventId = String(row.event_id || row.session_id || "");
-    if (eventId) return `${source}:${eventId}`;
-    return [
-      row.exe || row.app_id || "",
-      row.app_name || "",
-      row.win_title || row.title || "",
-      row.url_domain || "",
-      Number(row.start_ms || 0),
-      Number(row.end_ms || 0),
-    ].join("|");
+  function validSession(row) {
+    return row && row.start_ms != null && row.end_ms != null &&
+      Number.isFinite(Number(row.start_ms)) && Number.isFinite(Number(row.end_ms)) &&
+      Number(row.start_ms) < Number(row.end_ms);
   }
 
   function mergePcTimelines(localRows, remoteRows) {
-    const byKey = new Map();
-    const localByEventId = new Map();
-    for (const row of localRows || []) {
-      const id = String(row && (row.event_id || row.session_id) || "");
-      if (id) localByEventId.set(id, row);
-    }
-    const localRefs = new Set(localRows || []);
-    for (const sourceRow of [...(remoteRows || []), ...(localRows || [])]) {
-      let row = sourceRow;
-      if (!row || Number(row.end_ms) <= Number(row.start_ms)) continue;
-      const id = String(row.event_id || row.session_id || "");
-      const local = id ? localByEventId.get(id) : null;
-      const sameSource = local && (!local.source_id || !row.source_id || local.source_id === row.source_id);
-      if (id && !localRefs.has(row)) {
-        if (sameSource) row = { ...row, ...local, source_id: local.source_id || row.source_id };
+    const byStart = new Map();
+    const eventId = row => row.event_id || row.session_id;
+    // An erasure can split a single event into several disjoint surviving parts.
+    // Older server rows lack event IDs and URL details, so also match exact spans.
+    for (const row of [...(remoteRows || []), ...(localRows || [])]) {
+      if (!validSession(row)) continue;
+      const app = String(row.exe || row.app_id || row.app_name || "").toLowerCase();
+      const key = Number(row.start_ms);
+      if (!byStart.has(key)) byStart.set(key, []);
+      const group = byStart.get(key);
+      const match = group.find(r => {
+        if (r.source_id && row.source_id && r.source_id !== row.source_id) return false;
+        if (eventId(r) && eventId(row)) return eventId(r) === eventId(row);
+        return Number(r.end_ms) === Number(row.end_ms) &&
+          String(r.exe || r.app_id || r.app_name || "").toLowerCase() === app;
+      });
+      if (!match) {
+        group.push({ ...row });
+      } else {
+        const source = row.source_id || match.source_id;
+        const id = eventId(row) || eventId(match);
+        // A trimmed local copy takes precedence over a pending stale upload.
+        Object.assign(match, row, { duration_ms: Number(row.end_ms) - key });
+        if (source) match.source_id = source;
+        if (id) match.event_id = id;
       }
-      const key = sameSource ? `event:${id}` : sessionKey(row);
-      const previous = byKey.get(key);
-      // Prefer the local row because it contains the unredacted local detail
-      // allowed by the user's privacy settings and may include a live title.
-      if (!previous || localRefs.has(sourceRow)) byKey.set(key, { ...row });
     }
-    return [...byKey.values()].sort((a, b) => Number(a.start_ms) - Number(b.start_ms));
+    return [...byStart.values()].flat().sort((a, b) => a.start_ms - b.start_ms);
   }
 
   function intervalUnionMs(intervals, startMs = -Infinity, endMs = Infinity) {
     const sorted = (intervals || [])
+      .filter(validSession)
       .map((item) => ({
         start: Math.max(startMs, Number(item.start_ms)),
         end: Math.min(endMs, Number(item.end_ms)),
@@ -65,6 +63,44 @@
       }
     }
     return start === null ? 0 : total + end - start;
+  }
+
+  function summarizeUsage(rows, ws, we, labelFn = row => row.app_name || row.exe || row.app_id) {
+    const sessions = (rows || []).filter(r => validSession(r) && r.start_ms < we && r.end_ms > ws);
+    const grouped = (short) => {
+      const byLabel = new Map();
+      for (const row of sessions) {
+        const label = labelFn(row, short);
+        if (!label) continue;
+        if (!byLabel.has(label)) byLabel.set(label, []);
+        byLabel.get(label).push(row);
+      }
+      return [...byLabel].map(([label, spans]) => [label, intervalUnionMs(spans, ws, we)])
+        .filter(([, ms]) => ms > 0)
+        .sort((a, b) => b[1] - a[1]);
+    };
+    return { totalMs: intervalUnionMs(sessions, ws, we), topApps: grouped(false), topShort: grouped(true) };
+  }
+
+  function phoneBins(rows, ws, we, labelFn) {
+    const step = 15 * 60000;
+    const buckets = new Map();
+    for (const row of rows || []) {
+      if (!validSession(row)) continue;
+      const start = Math.max(ws, row.start_ms);
+      const end = Math.min(we, row.end_ms);
+      if (end <= start) continue;
+      for (let t = Math.floor(start / step) * step; t < end; t += step) {
+        if (!buckets.has(t)) buckets.set(t, []);
+        buckets.get(t).push(row);
+      }
+    }
+    return [...buckets].sort(([a], [b]) => a - b).map(([t, spans]) => {
+      const s = Math.max(ws, t);
+      const e = Math.min(we, t + step);
+      const { totalMs, topApps } = summarizeUsage(spans, s, e, labelFn);
+      return { s, e, activeMs: totalMs, topApps };
+    });
   }
 
   function zonedDayBounds(dateString, timeZone) {
@@ -177,7 +213,7 @@
     return segments;
   }
 
-  const api = { intervalUnionMs, mergePcTimelines, mergeSpatialForTimeline, zonedDayBounds };
+  const api = { intervalUnionMs, summarizeUsage, phoneBins, mergePcTimelines, mergeSpatialForTimeline, zonedDayBounds };
   root.KnowMeData = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -1,4 +1,4 @@
-/* KnowMe Desktop Cockpit v2.0 — Dark Obsidian (Default) & Crisp Daylight Design System */
+/* KnowMe Desktop Cockpit */
 
 :root,
 :root[data-theme="dark"] {
@@ -49,18 +49,18 @@
   color-scheme: dark;
 }
 
-:root[data-theme="light"] {
-  --bg-canvas: #f3f6fa;
-  --bg-rail: #ebeef5;
+:root:not([data-theme="dark"]) {
+  --bg-canvas: #f6f7f9;
+  --bg-rail: #f0f2f5;
   --bg-panel: #ffffff;
   --bg-sunken: #f7f9fc;
   --bg-elevated: #ffffff;
   --bg-hover: rgba(15, 23, 42, 0.05);
   --bg-selected: rgba(5, 150, 105, 0.11);
 
-  --fg-primary: #0d1526;
+  --fg-primary: #182230;
   --fg-secondary: #43546d;
-  --fg-muted: #63758f;
+  --fg-muted: #5d6c81;
 
   --border-subtle: rgba(15, 23, 42, 0.10);
   --border-strong: rgba(15, 23, 42, 0.18);
@@ -76,7 +76,7 @@
   --coral: #e11d48;
   --coral-soft: rgba(225, 29, 72, 0.12);
 
-  --btn-primary-bg: #0d1526;
+  --btn-primary-bg: #182230;
   --btn-primary-fg: #ffffff;
   --btn-primary-hover: #1e293b;
 
@@ -213,6 +213,7 @@ html.is-hud #hudApp {
 /* ── App Shell & Collapsible Left Rail ──────────────────────────────────── */
 
 .app-shell {
+  --bottom-gap: 16px;
   display: flex;
   width: 100vw;
   height: 100vh;
@@ -226,9 +227,11 @@ html.is-hud #hudApp {
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  padding: 12px 10px;
+  padding: 12px 10px var(--bottom-gap);
   transition: width 220ms var(--ease-out);
   flex-shrink: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
 }
 
 .app-shell.is-collapsed .nav-rail {
@@ -383,16 +386,43 @@ html.is-hud #hudApp {
 .mesh-name {
   color: var(--fg-secondary);
   flex: 1;
+  white-space: nowrap;
 }
 
 .mesh-val {
   color: var(--fg-muted);
   font-size: 12px;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+@media (max-width: 1120px) {
+  .app-shell { --rail-w: 180px; }
+  .mesh-capsule { padding-inline: 7px; }
+  .mesh-row { gap: 5px; }
+}
+
+/* At the narrowest sizes, the rail button switches between icons and no rail. */
+@media (max-width: 895px) {
+  .app-shell { --rail-w: 64px; }
+  .app-shell.is-collapsed .nav-rail { display: none; }
+  .nav-rail :is(.brand-copy, .nav-label, .mesh-name, .mesh-val) { display: none; }
+  .nav-item { justify-content: center; padding: 0; }
+  .mesh-capsule { align-items: center; padding: 8px 4px; }
+}
+
+@media (max-height: 490px) {
+  .rail-menu, .mesh-capsule { flex: none; }
+  .rail-spacer { min-height: 10px; }
+  .mesh-capsule { gap: 3px; }
 }
 
 /* ── Custom Frameless Top Titlebar & Live Focus Capsule ─────────────────── */
 
 .workspace {
+  container: workspace / inline-size;
+  /* Keep the gutter outside the scrolling viewport at every scroll position. */
+  padding-bottom: var(--bottom-gap);
   flex: 1;
   min-width: 0;
   display: flex;
@@ -474,6 +504,7 @@ html.is-hud #hudApp {
 }
 
 #datePicker {
+  width: 124px;
   border: none;
   background: transparent;
   color: var(--fg-primary);
@@ -493,8 +524,8 @@ html.is-hud #hudApp {
   background: var(--bg-sunken);
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
-  max-width: 240px;
-  min-width: 0;
+  max-width: 292px;
+  min-width: 136px;
   white-space: nowrap;
   flex-shrink: 1;
 }
@@ -535,9 +566,11 @@ html.is-hud #hudApp {
   gap: 7px;
   overflow: hidden;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .capsule-app {
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--fg-primary);
@@ -547,12 +580,14 @@ html.is-hud #hudApp {
 }
 
 .capsule-dur {
+  flex: none;
   font-size: 12px;
   color: var(--emerald);
   font-weight: 650;
 }
 
 .media-live-badge {
+  flex: none;
   border: 1px solid color-mix(in srgb, var(--emerald) 44%, transparent);
   border-radius: 999px;
   padding: 2px 6px;
@@ -639,6 +674,71 @@ html.is-hud #hudApp {
 .win-btn.is-close:hover {
   background: #e11d48;
   color: #ffffff;
+}
+
+/* Measure the space left after navigation, including while the rail animates. */
+@container workspace (max-width: 1080px) {
+  .titlebar { gap: 6px; }
+  .cmd-trigger-btn .kbd-tag { display: none; }
+  .tb-drag-zone { min-width: 36px; }
+  .live-capsule { gap: 5px; padding-inline: 7px; }
+  .capsule-text { gap: 5px; }
+  .capsule-app { max-width: 78px; }
+}
+
+@container workspace (max-width: 935px) {
+  .cmd-trigger-btn > span:not(.dawn-keycap) { display: none; }
+  .cmd-trigger-btn { justify-content: center; width: 32px; height: 30px; padding: 0; }
+  .titlebar .win-btn { width: 38px; }
+  .tb-left, .tb-right { gap: 4px; }
+}
+
+@container workspace (max-width: 820px) {
+  #btnYesterday { display: none; }
+  .titlebar { padding-left: 6px; }
+  .titlebar .btn-chip { padding-inline: 7px; }
+  .live-capsule .idle-ring { display: none; }
+  .live-capsule .capsule-app { max-width: 64px; }
+  .capsule-text:has(.media-live-badge:not([hidden])) .capsule-app { display: none; }
+  .titlebar .win-controls { margin-left: 0; }
+}
+
+@container workspace (max-width: 735px) {
+  .titlebar { gap: 4px; }
+  .tb-drag-zone { min-width: 24px; }
+  .titlebar .win-btn { width: 34px; }
+  .titlebar .icon-btn { width: 28px; }
+  .titlebar .date-machine { gap: 2px; padding-inline: 2px; }
+  .live-capsule { padding: 3px 5px; min-width: 112px; }
+  .live-capsule .capsule-act { padding-inline: 7px; }
+  .live-capsule .capsule-app { display: none; }
+  .capsule-text:has(.media-live-badge:not([hidden])) .capsule-dur { display: none; }
+  .live-capsule:has(.pulse-dot.is-paused) .capsule-app { display: block; }
+}
+
+@container workspace (max-width: 650px) {
+  .live-capsule { min-width: 0; flex: none; }
+  .live-capsule :is(.capsule-text, .capsule-app-ico) { display: none; }
+  .titlebar .win-btn { width: 30px; }
+  #btnToday { display: none; }
+}
+
+@container workspace (max-width: 560px) {
+  .titlebar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "drag actions" "date status";
+    grid-template-rows: 34px 38px;
+    height: 78px;
+    gap: 0;
+  }
+  .titlebar .win-controls { height: 34px; }
+  .tb-right { grid-area: actions; }
+  .tb-drag-zone { grid-area: drag; }
+  .tb-left { grid-area: date; }
+  .live-capsule { grid-area: status; justify-self: end; margin-right: 8px; }
+  .date-machine .icon-btn-sm { width: 22px; }
+  #datePicker { width: 115px; }
 }
 
 /* ── Common Controls & Buttons ──────────────────────────────────────────── */
@@ -796,8 +896,9 @@ html.is-hud #hudApp {
 
 .viewport {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 18px 22px 32px;
+  padding: 18px 22px 64px;
 }
 
 .view-pane {
@@ -840,6 +941,7 @@ html.is-hud #hudApp {
 }
 
 .panel {
+  min-width: 0;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
@@ -858,6 +960,7 @@ html.is-hud #hudApp {
 
 .panel-title-wrap {
   display: flex;
+  min-width: 0;
   align-items: baseline;
   gap: 12px;
   flex-wrap: wrap;
@@ -874,12 +977,15 @@ html.is-hud #hudApp {
 .panel-note {
   font-size: 12px;
   color: var(--fg-muted);
+  overflow-wrap: anywhere;
 }
 
 .panel-tools {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 /* ── Top Readout Strip (Precision Tabular Bar, No Card Clutter) ─────────── */
@@ -895,6 +1001,7 @@ html.is-hud #hudApp {
 }
 
 .readout-cell {
+  min-width: 0;
   padding: 14px 16px;
   border-right: 1px solid var(--border-subtle);
   transition: background-color 160ms ease;
@@ -915,9 +1022,9 @@ html.is-hud #hudApp {
 }
 
 .readout-val {
-  font-size: 23px;
+  font-size: 20px;
   font-weight: 750;
-  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
   margin: 4px 0 3px;
   color: var(--fg-primary);
 }
@@ -925,14 +1032,14 @@ html.is-hud #hudApp {
 .readout-sub {
   font-size: 12px;
   color: var(--fg-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* ── 24-Hour Multi-Track Laser Time-Scrubber & Storyline ─────────────────── */
 
 .scrubber-stage {
+  --tl-gap: 12px;
   --tl-left: 80px;
   --tl-right: 188px;
   position: relative;
@@ -951,11 +1058,11 @@ html.is-hud #hudApp {
 .t-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--tl-gap);
 }
 
 .t-label {
-  width: 68px;
+  width: calc(var(--tl-left) - var(--tl-gap));
   font-size: 12.5px;
   font-weight: 550;
   color: var(--fg-secondary);
@@ -1050,7 +1157,7 @@ html.is-hud #hudApp {
 .t-stage-seg.is-awake { background: #fbbf24; }
 
 .t-summary {
-  width: 176px;
+  width: calc(var(--tl-right) - var(--tl-gap));
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -1062,7 +1169,7 @@ html.is-hud #hudApp {
 }
 
 .t-sum-val {
-  max-width: 176px;
+  max-width: 100%;
   font-size: 13px;
   font-weight: 700;
   color: var(--fg-primary);
@@ -1077,7 +1184,7 @@ html.is-hud #hudApp {
 }
 
 .t-sum-sub {
-  max-width: 176px;
+  max-width: 100%;
   font-size: 12px;
   color: var(--fg-muted);
   white-space: nowrap;
@@ -1189,7 +1296,7 @@ html.is-hud #hudApp {
   flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 280px;
 }
 
 .si-badge {
@@ -1224,10 +1331,13 @@ html.is-hud #hudApp {
   font-size: 12px;
   color: var(--fg-primary);
   font-variant-numeric: tabular-nums;
-  max-width: 340px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: min(340px, 100%);
+  overflow-wrap: anywhere;
+}
+
+.si-chip .lg-dot,
+.si-chip b:not(:only-child) {
+  flex-shrink: 0;
 }
 
 .si-chip b {
@@ -1238,112 +1348,14 @@ html.is-hud #hudApp {
 .si-hint {
   font-size: 12px;
   color: var(--fg-muted);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .si-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
-}
-
-/* Chronological Day Storyline / Period Summary Cards */
-.story-chapters-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.story-chapter-card {
-  appearance: none;
-  font-family: inherit;
-  text-align: left;
-  padding: 11px 13px;
-  border-radius: 10px;
-  background: var(--bg-sunken);
-  border: 1px solid var(--border-subtle);
-  color: var(--fg-primary);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-  transition: border-color 150ms ease, background-color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.story-chapter-card:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
-}
-
-.story-chapter-card.is-locked {
-  background: var(--bg-selected);
-  border-color: var(--emerald);
-}
-
-.sc-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-}
-
-.sc-time {
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--fg-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.sc-badge {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--emerald);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.sc-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--fg-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sc-title .lg-dot {
-  margin-right: 0;
-  flex-shrink: 0;
-}
-
-.sc-line {
-  font-size: 12px;
-  color: var(--fg-secondary);
-  line-height: 1.38;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
-}
-
-@media (max-width: 960px) {
-  .scrubber-stage {
-    --tl-right: 148px;
-  }
-  .t-summary,
-  .t-sum-val,
-  .t-sum-sub {
-    width: 136px;
-    max-width: 136px;
-  }
+  flex-wrap: wrap;
 }
 
 /* ── Overview Split Layout: Hourly Accordion + Side Lists ───────────────── */
@@ -1353,11 +1365,6 @@ html.is-hud #hudApp {
   grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
-}
-
-@media (max-width: 1060px) {
-  .readout-strip { grid-template-columns: repeat(2, 1fr); }
-  .overview-grid { grid-template-columns: 1fr; }
 }
 
 .hourly-list {
@@ -1433,7 +1440,7 @@ html.is-hud #hudApp {
 :root[data-theme="light"] .tag-pc { color: #6d28d9; }
 
 .hour-drawer {
-  padding: 6px 10px 12px 60px;
+  padding: 6px 10px 20px 60px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1568,7 +1575,7 @@ html.is-hud #hudApp {
 }
 
 .app-sub-drawer {
-  margin: 2px 10px 10px 49px;
+  margin: 2px 10px 20px 49px;
   padding: 10px 12px;
   background: var(--bg-sunken);
   border-radius: 9px;
@@ -1598,6 +1605,9 @@ html.is-hud #hudApp {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow-wrap: anywhere;
   padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
   margin-top: 2px;
@@ -1625,13 +1635,9 @@ html.is-hud #hudApp {
   align-items: stretch;
 }
 
-@media (max-width: 1060px) {
-  .map-cockpit { grid-template-columns: 1fr; }
-}
-
 .map-stage-wrap {
   position: relative;
-  height: 580px;
+  height: clamp(320px, 66vh, 580px);
   border-radius: 11px;
   overflow: hidden;
   background: var(--bg-sunken);
@@ -1688,6 +1694,7 @@ html.is-hud #hudApp {
 
 .play-slider {
   flex: 1;
+  min-width: 0;
   accent-color: var(--emerald);
   cursor: pointer;
 }
@@ -1707,6 +1714,7 @@ html.is-hud #hudApp {
 }
 
 .spatial-row {
+  overflow-wrap: anywhere;
   padding: 10px 12px;
   background: var(--bg-sunken);
   border-radius: 10px;
@@ -1791,10 +1799,6 @@ html.is-hud #hudApp {
   gap: 16px;
 }
 
-@media (max-width: 1020px) {
-  .health-top-grid { grid-template-columns: 1fr; }
-}
-
 .sleep-spectrum-bar {
   display: flex;
   height: 22px;
@@ -1854,10 +1858,6 @@ html.is-hud #hudApp {
   gap: 16px;
 }
 
-@media (max-width: 1020px) {
-  .journal-studio { grid-template-columns: 1fr; }
-}
-
 .md-preview-box,
 .md-editor-box {
   width: 100%;
@@ -1873,6 +1873,7 @@ html.is-hud #hudApp {
   overflow-y: auto;
   margin: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   resize: none;
 }
 
@@ -1885,11 +1886,8 @@ html.is-hud #hudApp {
   align-items: start;
 }
 
-@media (max-width: 1060px) {
-  .settings-grid { grid-template-columns: 1fr; }
-}
-
 .help-copy {
+  overflow-wrap: anywhere;
   margin: 0 0 10px;
   font-size: 12.5px;
   color: var(--fg-muted);
@@ -1931,6 +1929,7 @@ html.is-hud #hudApp {
 
 .text-input {
   width: 100%;
+  min-width: 0;
   background: var(--bg-sunken);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-ctrl);
@@ -1983,6 +1982,7 @@ html.is-hud #hudApp {
 
 .field-block {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 5px;
   margin-top: 10px;
@@ -1996,7 +1996,7 @@ html.is-hud #hudApp {
 
 .field-row-2 {
   display: grid;
-  grid-template-columns: 1.3fr 1fr;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -2078,7 +2078,8 @@ html.is-hud #hudApp {
 
 .icon-card-btn img {
   width: 52px;
-  height: 52px;
+  max-width: 100%;
+  aspect-ratio: 1;
   border-radius: 12px;
   object-fit: cover;
   background: #ffffff;
@@ -2591,6 +2592,7 @@ html.dawn-reveal-keys .dawn-keycap.is-pressed {
 }
 .dawn-ld-readout-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 10px;
   margin-top: 3px;
@@ -2608,6 +2610,7 @@ html.dawn-reveal-keys .dawn-keycap.is-pressed {
 }
 .dawn-ld-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
@@ -2696,6 +2699,7 @@ html.dawn-reveal-keys .dawn-keycap.is-pressed {
 /* 5. DawnUI 07-30: 3D Aircraft Flip-Up Guarded Eraser */
 .dawn-gs-wrap {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -2705,7 +2709,7 @@ html.dawn-reveal-keys .dawn-keycap.is-pressed {
   padding: 12px 14px;
 }
 .dawn-gs-info {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
 }
 .dawn-gs-housing {
@@ -2803,6 +2807,7 @@ html.dawn-reveal-keys .dawn-keycap.is-pressed {
 /* 6. DawnUI 07-34: Non-Shifting Undoable Dismiss Chips */
 .dawn-chip {
   position: relative;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
@@ -2818,7 +2823,12 @@ html.dawn-reveal-keys .dawn-keycap.is-pressed {
   white-space: nowrap;
   transition: border-color 150ms ease, background-color 150ms ease;
 }
+.dawn-chip-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .dawn-chip-x {
+  flex-shrink: 0;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -2938,6 +2948,7 @@ html.dawn-reveal-keys .dawn-keycap.is-pressed {
 }
 .dawn-pomo-presets {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 5px;
 }
@@ -3005,4 +3016,64 @@ html.dawn-reveal-keys .dawn-keycap.is-pressed {
 .scrubber-vernier i.is-hr {
   height: 6px;
   background: var(--fg-muted);
+}
+
+/* The content area changes size when the rail is expanded or collapsed. */
+@container workspace (max-width: 1050px) {
+  .readout-cell { padding: 12px; }
+  .scrubber-stage { --tl-right: 148px; }
+}
+
+@container workspace (max-width: 940px) {
+  .overview-grid,
+  .map-cockpit,
+  .health-top-grid,
+  .journal-studio,
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .md-preview-box,
+  .md-editor-box { height: clamp(260px, 48vh, 460px); }
+  .viewport { padding-inline: 16px; }
+  .panel { padding: 14px; }
+  .panel-title-wrap { gap: 4px 10px; }
+}
+
+@container workspace (max-width: 820px) {
+  .readout-cell { padding: 10px 8px; }
+  .scrubber-stage {
+    --tl-gap: 8px;
+    --tl-left: 62px;
+    --tl-right: 116px;
+  }
+  .track-legend-row { padding-left: 0; }
+  .track-legend { gap: 6px 10px; }
+}
+
+@container workspace (max-width: 720px) {
+  .readout-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .readout-cell {
+    grid-column: span 2;
+    padding: 10px 12px;
+  }
+  .readout-cell:nth-child(3) { border-right: none; }
+  .readout-cell:nth-child(n+4) {
+    grid-column: span 3;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .hour-summary-btn { gap: 8px; }
+  .hour-drawer { padding-inline: 8px; }
+  .app-sub-drawer { margin-inline: 8px; }
+}
+
+@container workspace (max-width: 560px) {
+  .viewport { padding-inline: 10px; }
+  .panel { padding: 12px; }
+  .seg-btn { padding-inline: 6px; }
+  .scrubber-stage { --tl-right: 0px; }
+  .t-summary { display: none; }
+  .hour-summary-btn { flex-wrap: wrap; }
+  .hour-badges { flex-wrap: wrap; max-width: 100%; }
+  .field-row-2 { grid-template-columns: minmax(0, 1fr); }
 }

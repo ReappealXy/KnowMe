@@ -21,3 +21,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "KnowMe"
 include(":app")
+include(":usageLab")

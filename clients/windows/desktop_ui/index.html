@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -11,6 +11,10 @@
         document.documentElement.classList.add("is-hud");
       }
       try {
+        if (!localStorage.getItem("knowme_light_default_v213")) {
+          localStorage.setItem("knowme_desktop_theme", "light");
+          localStorage.setItem("knowme_light_default_v213", "1");
+        }
         const savedTheme = localStorage.getItem("knowme_desktop_theme");
         if (savedTheme === "light" || savedTheme === "dark") {
           document.documentElement.dataset.theme = savedTheme;
@@ -19,6 +23,7 @@
     })();
   </script>
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/review.css" />
 </head>
 <body>
   <!-- 8-Edge Native Win32 Frameless Resize Handles (Main Window Only) -->
@@ -138,7 +143,7 @@
 
       <nav class="rail-menu" id="railMenu" aria-label="主导航">
         <div class="rail-active-pill" id="railActivePill"></div>
-        <button class="nav-item is-active" data-tab="overview" data-idx="0" title="今日全景 (一天的形状)">
+        <button class="nav-item is-active" data-tab="overview" data-idx="0" title="今日全景 (生活回顾)">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
           <span class="nav-label">今日全景</span>
         </button>
@@ -212,7 +217,7 @@
             <button id="btnToday" class="btn-chip">今天</button>
           </div>
 
-          <button id="btnOpenCmdPalette" class="cmd-trigger-btn" title="全局命令与快速搜索 (Ctrl+K)">
+          <button id="btnOpenCmdPalette" class="cmd-trigger-btn" aria-label="搜索与命令" title="全局命令与快速搜索 (Ctrl+K)">
             <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             <span>搜索 / 命令</span>
             <kbd class="kbd-tag">Ctrl K</kbd>
@@ -239,10 +244,10 @@
 
         <!-- Toolbar Utilities & Native Frameless Window Controls -->
         <div class="tb-right no-drag">
-          <button id="btnSyncAll" class="icon-btn" title="立即同步本机队列并触发 AI 精算">
+          <button id="btnSyncAll" class="icon-btn" aria-label="立即同步" title="立即同步本机队列并触发 AI 精算">
             <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
           </button>
-          <button id="btnToggleTheme" class="icon-btn" title="切换暗曜流光 / 极简昼白主题">
+          <button id="btnToggleTheme" class="icon-btn" aria-label="切换明暗主题" title="切换明暗主题">
             <svg class="ico" id="icoTheme" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
           </button>
 
@@ -270,12 +275,12 @@
           <!-- Tabular Readout Strip (No nested cards, pure precision typography) -->
           <div class="readout-strip">
             <div class="readout-cell">
-              <div class="readout-label">本机今日专注</div>
+              <div class="readout-label">本机使用</div>
               <div class="readout-val" id="roPcFocus">0m</div>
               <div class="readout-sub" id="roPcSub">窗口切换 0 次 · 待传 0 条</div>
             </div>
             <div class="readout-cell">
-              <div class="readout-label">跨端屏幕并集</div>
+              <div class="readout-label">屏幕总时长</div>
               <div class="readout-val" id="roScreenUnion">--</div>
               <div class="readout-sub" id="roScreenSub">手机 -- · 电脑 --</div>
             </div>
@@ -296,22 +301,35 @@
             </div>
           </div>
 
-          <!-- 24h Multi-Track Laser Time-Scrubber & Storyline Panel -->
-          <section class="panel">
-            <div class="panel-head">
-              <div class="panel-title-wrap">
-                <h2>一天的形状</h2>
-                <span class="panel-note">免悬停直览各轨汇总与全天时段故事线；点击任意色块或时段卡可锁定透视明细</span>
+          <section class="panel review" id="review">
+            <header class="review-header">
+              <h2 id="reviewTitle">今日回顾</h2>
+              <div class="seg-group" id="reviewTabs" role="group" aria-label="回顾视图">
+                <button class="seg-btn is-on" data-mode="story" aria-pressed="true">生活回顾</button>
+                <button class="seg-btn" data-mode="tracks" aria-pressed="false">多轨时间轴</button>
               </div>
-              <div class="panel-tools">
-                <div class="seg-group" id="tlScopeTabs" role="tablist">
-                  <button class="seg-btn is-on" data-range="0,24">全天 24h</button>
-                  <button class="seg-btn" data-range="6,14">上午</button>
-                  <button class="seg-btn" data-range="12,20">下午</button>
-                  <button class="seg-btn" data-range="18,24">夜晚</button>
+            </header>
+            <div id="reviewStory">
+              <div id="reviewBand"></div>
+              <div id="reviewFeed"></div>
+            </div>
+            <div id="reviewTracks" hidden>
+              <div class="review-toolbar">
+                <div class="seg-group" id="tlScopeTabs" role="group" aria-label="时间范围">
+                  <button class="seg-btn is-on" data-range="0,24">全天</button>
+                  <button class="seg-btn" data-range="0,6">凌晨</button>
+                  <button class="seg-btn" data-range="6,12">上午</button>
+                  <button class="seg-btn" data-range="12,18">下午</button>
+                  <button class="seg-btn" data-range="18,24">晚上</button>
+                </div>
+                <div class="review-zoom">
+                  <button class="icon-btn-sm" id="tlEarlier" title="向前平移" aria-label="向前平移">‹</button>
+                  <button class="icon-btn-sm" id="tlLess" title="缩小时间轴" aria-label="缩小时间轴">−</button>
+                  <output id="tlWindow"></output>
+                  <button class="icon-btn-sm" id="tlMore" title="放大时间轴" aria-label="放大时间轴">+</button>
+                  <button class="icon-btn-sm" id="tlLater" title="向后平移" aria-label="向后平移">›</button>
                 </div>
               </div>
-            </div>
 
             <div class="scrubber-stage" id="scrubberStage">
               <div id="scrubberLockBand" class="scrubber-lock-band" hidden></div>
@@ -321,21 +339,8 @@
               <div id="scrubberLaser" class="scrubber-laser" hidden></div>
             </div>
 
-            <div class="track-legend-row">
-              <div class="track-legend">
-                <span><i class="lg-dot c-sleep"></i>睡眠分期</span>
-                <span><i class="lg-dot c-stay"></i>空间停留</span>
-                <span><i class="lg-dot c-trip"></i>移动出行</span>
-                <span><i class="lg-dot c-pc"></i>电脑专注</span>
-                <span><i class="lg-dot c-phone"></i>手机活跃</span>
-                <span><i class="lg-dot c-sport"></i>专项运动</span>
-              </div>
-              <span class="track-legend-tip">右侧数值随「全天 / 上午 / 下午 / 夜晚」自动重算</span>
+              <div id="scrubberInspector" class="scrubber-inspector"></div>
             </div>
-
-            <div id="scrubberInspector" class="scrubber-inspector"></div>
-
-            <div id="scrubberChapters" class="story-chapters-grid"></div>
           </section>
 
           <!-- Split Overview Grid: Hourly Accordion Stream + Live Native App Bars -->
@@ -768,6 +773,7 @@
 
   <script src="/dawn_micro.js"></script>
   <script src="/data_helpers.js"></script>
+  <script src="/review.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

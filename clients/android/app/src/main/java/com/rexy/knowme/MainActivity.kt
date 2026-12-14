@@ -6,331 +6,329 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
-import android.text.InputType
-import android.util.TypedValue
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.rexy.knowme.collector.UsageEventsTracker
+import com.rexy.knowme.data.BatchUploader
+import com.rexy.knowme.data.MobileTrack
 import com.rexy.knowme.data.QueueDb
 import com.rexy.knowme.service.CollectorService
+import com.rexy.knowme.service.UsageAssistService
+import com.rexy.knowme.shared.XiaomiPage
 import com.rexy.knowme.service.WatchdogWorker
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import com.rexy.knowme.ui.Controls
+import com.rexy.knowme.ui.Dashboard
+import com.rexy.knowme.ui.clock
+import okhttp3.Call
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
-
-    companion object {
-        private const val REQ_PERMS_FOREGROUND = 101
-        private const val REQ_PERM_BG_LOCATION = 102
-    }
-
+class MainActivity : Activity(), Controls {
     private val uiHandler = Handler(Looper.getMainLooper())
-    private lateinit var tvStatusBadge: TextView
-    private lateinit var tvLastFix: TextView
-    private lateinit var tvMetrics: TextView
-    private lateinit var tvSyncState: TextView
-    private lateinit var btnToggleService: Button
-    private lateinit var btnPause30m: Button
-
-    private lateinit var rowFineLoc: TextView
-    private lateinit var rowBgLoc: TextView
-    private lateinit var rowUsage: TextView
-    private lateinit var rowBattery: TextView
-    private lateinit var rowNotif: TextView
-
-    private lateinit var etServerUrl: EditText
-    private lateinit var etToken: EditText
-
+    private val worker = Executors.newSingleThreadExecutor()
+    private lateinit var screen: Dashboard
+    private var reading = false
+    private var lastUsageCheck = -60_000L
+    private var visible = false
+    private var routeCall: Call? = null
+    private var starting = false
     private val refreshTick = object : Runnable {
         override fun run() {
+            if (!visible) return
             refreshUi()
-            uiHandler.postDelayed(this, 2500L)
+            uiHandler.postDelayed(this, 5000L)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#0F172A")
         WatchdogWorker.schedule(this)
-        setContentView(buildContentView())
-
-        // Auto-start service immediately if foreground location is already granted & tracking enabled
-        if (Prefs.isTrackingEnabled(this) && CollectorService.hasLocationPermission(this) && !CollectorService.isRunning) {
-            CollectorService.startSafely(this)
+        WindowCompat.setDecorFitsSystemWindows(window,false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
         }
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        screen = Dashboard(this,this)
+        screen.url.setText(Prefs.getServerUrl(this))
+        screen.token.setText(Prefs.getWriteToken(this))
+        screen.routeSettings(Prefs.routeUrl(this),Prefs.routeToken(this).isNotBlank())
+        ViewCompat.setOnApplyWindowInsetsListener(screen.root) { view, insets ->
+            val gap = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(gap.left,gap.top,gap.right,gap.bottom)
+            insets
+        }
+        setContentView(screen.root)
+        screen.select(savedInstanceState?.getInt("page") ?: 0)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("page",screen.selected)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
         super.onResume()
+        UsageAssistService.dashboard(this, true)
+        UsageAssistService.connected?.cancelRead()
+        visible = true
+        screen.setForeground(true)
+        if (screen.selected == 1) requestRoute(screen.route.selectedDate)
         if (Prefs.isTrackingEnabled(this) && CollectorService.hasLocationPermission(this) && !CollectorService.isRunning) {
             CollectorService.startSafely(this)
         }
+        lastUsageCheck = -60_000L
         uiHandler.removeCallbacks(refreshTick)
-        refreshUi()
-        uiHandler.postDelayed(refreshTick, 2500L)
+        refreshTick.run()
     }
 
     override fun onPause() {
+        screen.setForeground(false)
+        UsageAssistService.dashboard(this, false)
+        visible = false
+        requestRoute(null)
+        if (screen.selected == 1) screen.route.reset()
         uiHandler.removeCallbacks(refreshTick)
         super.onPause()
     }
 
-    private fun buildContentView(): View {
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#F1F5F9"))
-            isFillViewport = true
-            fitsSystemWindows = true
-        }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(32))
-        }
+    override fun onDestroy() {
+        screen.route.destroy()
+        uiHandler.removeCallbacksAndMessages(null)
+        worker.shutdown()
+        super.onDestroy()
+    }
 
-        // Header
-        root.addView(TextView(this).apply {
-            text = "KnowMe 知我"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0F172A"))
-        })
-        root.addView(TextView(this).apply {
-            text = "单后台全天候生命轨迹与屏幕使用采集器 (免 VPN 直连)"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(Color.parseColor("#64748B"))
-            setPadding(0, dp(4), 0, dp(14))
-        })
+    private fun toast(value:String) = Toast.makeText(this,value,Toast.LENGTH_SHORT).show()
 
-        // Card 1: Live Status
-        val statusCard = makeCard()
-        tvStatusBadge = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTypeface(null, Typeface.BOLD)
-        }
-        tvLastFix = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(Color.parseColor("#1E293B"))
-            setPadding(0, dp(8), 0, dp(4))
-        }
-        tvMetrics = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(Color.parseColor("#334155"))
-            setPadding(0, dp(2), 0, dp(4))
-        }
-        tvSyncState = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(Color.parseColor("#475569"))
-        }
-        statusCard.addView(tvStatusBadge)
-        statusCard.addView(tvLastFix)
-        statusCard.addView(tvMetrics)
-        statusCard.addView(tvSyncState)
-
-        // Action Buttons Row
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, 0)
-        }
-        val btnSyncNow = makeActionButton("立即上传队列", "#0284C7") {
-            if (CollectorService.isRunning) {
-                CollectorService.startSafely(this, CollectorService.ACTION_SYNC_NOW)
-                Toast.makeText(this, "已触发后台同步与屏幕时长扫描", Toast.LENGTH_SHORT).show()
-            } else {
-                Thread {
-                    UsageEventsTracker.collectIncremental(this)
-                    com.rexy.knowme.data.BatchUploader.resetBackoff()
-                    com.rexy.knowme.data.BatchUploader.flushQueue(this, forceManual = true)
-                    runOnUiThread { refreshUi() }
-                }.start()
+    private fun refreshUi() {
+        if (!visible || isDestroyed) return
+        fun granted(key:String) = ContextCompat.checkSelfPermission(this,key) == PackageManager.PERMISSION_GRANTED
+        val access = UsageEventsTracker.isGranted(this)
+        screen.assist(UsageAssistService.connected != null, access, Prefs.isTrackingEnabled(this),
+            Prefs.isCurrentlyPaused(this), UsageAssistService.snapshot(this))
+        screen.status(CollectorService.isRunning,Prefs.getPausedUntilMs(this),Prefs.getMotionMode(this),listOf(
+            granted(Manifest.permission.ACCESS_FINE_LOCATION),
+            Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+            access,
+            getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true,
+            Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
+        ))
+        if (reading) return
+        reading = true
+        val scan = access && SystemClock.elapsedRealtime() - lastUsageCheck >= 30_000L
+        if (scan) lastUsageCheck = SystemClock.elapsedRealtime()
+        worker.execute {
+            try {
+                val db = QueueDb.get(this)
+                val midnight = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                val count = db.getTodayFixCount(midnight)
+                val (pending,oldest) = db.getQueueStats()
+                val fix = Prefs.getLastFixMs(this)
+                val ok = Prefs.getLastSyncOkMs(this)
+                val days = db.getRouteDays()
+                val retain = db.isRouteHistoryEnabled()
+                val usage = if (scan) UsageEventsTracker.todayComparison(this) else null
+                val backlog = if (pending > 0) "待上传 $pending 条  ·  最早 ${clock(oldest,"MM-dd HH:mm")}" else "没有待上传的记录"
+                runOnUiThread {
+                    if (visible && !isDestroyed) {
+                        if (usage != null && UsageEventsTracker.isGranted(this)) screen.showComparison(usage)
+                        screen.details(Prefs.getLastFixDesc(this),
+                            "今日定位 $count 次  ·  最近 ${clock(fix,"MM-dd HH:mm")}",backlog,
+                            if (Prefs.getWriteToken(this).isBlank()) "请在设置的「服务器连接」中填写写入令牌，待上传记录会保留"
+                            else "${Prefs.getLastSyncMsg(this)}\n上次成功  ${clock(ok,"MM-dd HH:mm")}",days,retain)
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("KnowMe","Dashboard refresh failed",e)
+            } finally {
+                uiHandler.post { reading = false }
             }
         }
-        btnPause30m = makeActionButton("暂停 30 分钟", "#D97706") {
-            if (Prefs.isCurrentlyPaused(this)) {
-                Prefs.setPausedUntilMs(this, 0L)
-            } else {
-                Prefs.setPausedUntilMs(this, System.currentTimeMillis() + 30 * 60_000L)
-            }
-            if (CollectorService.isRunning) {
-                CollectorService.startSafely(this, CollectorService.ACTION_REFRESH_PAUSE)
-            }
-            refreshUi()
-        }
-        btnRow.addView(btnSyncNow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
-        btnRow.addView(btnPause30m, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        statusCard.addView(btnRow)
+    }
 
-        btnToggleService = makeActionButton("启动常驻采集", "#059669") {
-            if (CollectorService.isRunning) {
-                val stopIntent = Intent(this, CollectorService::class.java).apply { action = CollectorService.ACTION_STOP }
-                startService(stopIntent)
-                uiHandler.postDelayed({ refreshUi() }, 400L)
-            } else {
-                if (!CollectorService.hasLocationPermission(this)) {
-                    requestForegroundPermissions()
-                } else {
-                    Prefs.setTrackingEnabled(this, true)
-                    Prefs.setPausedUntilMs(this, 0L)
-                    CollectorService.startSafely(this)
-                    uiHandler.postDelayed({ refreshUi() }, 400L)
+    override fun toggle() {
+        if (CollectorService.isRunning) {
+            startService(Intent(this,CollectorService::class.java).setAction(CollectorService.ACTION_STOP))
+        } else if (!CollectorService.hasLocationPermission(this)) {
+            starting = true
+            requestForegroundPermissions()
+        } else {
+            Prefs.setTrackingEnabled(this,true)
+            Prefs.setPausedUntilMs(this,0L)
+            CollectorService.startSafely(this)
+        }
+        uiHandler.postDelayed({ refreshUi() },500L)
+    }
+
+    override fun pause() {
+        val until = if (Prefs.isCurrentlyPaused(this)) 0L else System.currentTimeMillis() + 30*60_000L
+        Prefs.setPausedUntilMs(this,until)
+        if (CollectorService.isRunning) CollectorService.startSafely(this,CollectorService.ACTION_REFRESH_PAUSE)
+        lastUsageCheck = -60_000L
+        refreshUi()
+    }
+
+    override fun sync() {
+        toast("正在同步，结果会显示在今天页")
+        lastUsageCheck = -60_000L
+        if (CollectorService.isRunning) {
+            CollectorService.startSafely(this,CollectorService.ACTION_SYNC_NOW)
+        } else {
+            worker.execute {
+                if (Prefs.isTrackingEnabled(this)) UsageEventsTracker.collectIncremental(this)
+                BatchUploader.resetBackoff()
+                BatchUploader.flushQueue(this, forceManual=true)
+                uiHandler.post { refreshUi() }
+            }
+        }
+    }
+
+    override fun save(url:String, token:String) {
+        val address = Uri.parse(url.trim())
+        if (address.scheme != "https" || address.host.isNullOrBlank() || token.isBlank() ||
+            token.trim().startsWith("km_route_")) {
+            toast("请填写有效的 HTTPS 地址和写入令牌")
+            return
+        }
+        Prefs.setServerUrl(this,url.trim())
+        Prefs.setWriteToken(this,token.trim())
+        if (Prefs.routeToken(this).isBlank()) screen.routeSettings(Prefs.routeUrl(this),false)
+        screen.select(0)
+        sync()
+    }
+
+    override fun saveRoute(url: String, token: String) {
+        val address = MobileTrack.origin(url)
+        if (address == null || !MobileTrack.validToken(token.trim())) {
+            toast("请填写 HTTPS 服务地址和电脑生成的轨迹只读授权码")
+            return
+        }
+        Prefs.saveRoute(this,address,token.trim())
+        screen.routeSettings(address,true)
+        screen.select(1)
+    }
+
+    override fun forgetRoute() {
+        AlertDialog.Builder(this).setTitle("移除本机授权码？")
+            .setMessage("移除后手机只显示本机预览。电脑上的授权仍有效，如需撤销请在私网看板操作。")
+            .setNegativeButton("取消",null).setPositiveButton("移除") { _,_ ->
+                requestRoute(null)
+                Prefs.forgetRoute(this)
+                screen.route.reset()
+                screen.routeSettings(Prefs.routeUrl(this),false)
+            }.show()
+    }
+
+    override fun requestRoute(date: LocalDate?) {
+        routeCall?.cancel()
+        routeCall = null
+        if (date == null || !visible || screen.selected != 1) return
+        val token = Prefs.routeToken(this)
+        val address = MobileTrack.origin(Prefs.routeUrl(this))
+        if (address == null || !MobileTrack.validToken(token)) {
+            screen.route.remote(date,null,"在设置中添加电脑轨迹授权码")
+            return
+        }
+        screen.route.remote(date,null,"正在读取电脑路线…")
+        val call = MobileTrack.newCall(address,token,date)
+        routeCall = call
+        MobileTrack.fetch(call,date) { result ->
+            uiHandler.post {
+                if (routeCall === call && visible && !isDestroyed && screen.selected == 1) {
+                    routeCall = null
+                    screen.route.remote(date,result.day,result.message)
                 }
             }
         }
-        statusCard.addView(btnToggleService, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        root.addView(statusCard)
-
-        // Card 2: Xiaomi HyperOS 5-Step Permission & Keep-Alive Checklist
-        val permCard = makeCard()
-        permCard.addView(makeSectionTitle("小米澎湃 OS 权限与过夜保活自检 (全绿即可卸载旧软件)"))
-
-        rowFineLoc = makeCheckRow { requestForegroundPermissions() }
-        rowBgLoc = makeCheckRow { requestBackgroundLocation() }
-        rowUsage = makeCheckRow { openUsageAccessSettings() }
-        rowBattery = makeCheckRow { requestIgnoreBatteryOptimizations() }
-        rowNotif = makeCheckRow { requestForegroundPermissions() }
-
-        permCard.addView(rowFineLoc)
-        permCard.addView(rowBgLoc)
-        permCard.addView(rowUsage)
-        permCard.addView(rowBattery)
-        permCard.addView(rowNotif)
-
-        val btnHyperOsGuide = makeActionButton("澎湃 OS 锁屏不断连 3 步必设指引 (点此跳转设置)", "#334155") {
-            showHyperOsKeepAliveDialog()
-        }
-        permCard.addView(btnHyperOsGuide, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
-        root.addView(permCard)
-
-        // Card 3: Server Connection Config (Pre-filled out of the box!)
-        val cfgCard = makeCard()
-        cfgCard.addView(makeSectionTitle("服务器只写网关配置 (已预填免 VPN 公网地址)"))
-
-        cfgCard.addView(makeLabel("HTTPS 只写网关地址"))
-        etServerUrl = EditText(this).apply {
-            setText(Prefs.getServerUrl(this@MainActivity))
-            setSingleLine(true)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        }
-        cfgCard.addView(etServerUrl)
-
-        cfgCard.addView(makeLabel("本机独立写入 Token"))
-        etToken = EditText(this).apply {
-            setText(Prefs.getWriteToken(this@MainActivity))
-            setSingleLine(true)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        }
-        cfgCard.addView(etToken)
-
-        val btnSaveCfg = makeActionButton("保存连接配置并测试上传", "#0F172A") {
-            Prefs.setServerUrl(this, etServerUrl.text.toString())
-            Prefs.setWriteToken(this, etToken.text.toString())
-            Toast.makeText(this, "已保存服务器配置，正在测试同步…", Toast.LENGTH_SHORT).show()
-            Thread {
-                com.rexy.knowme.data.BatchUploader.resetBackoff()
-                com.rexy.knowme.data.BatchUploader.flushQueue(this, forceManual = true)
-                runOnUiThread { refreshUi() }
-            }.start()
-        }
-        cfgCard.addView(btnSaveCfg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        root.addView(cfgCard)
-
-        scroll.addView(root)
-        return scroll
     }
 
-    private fun refreshUi() {
-        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val hasBg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
-        } else true
-        val hasUsage = UsageEventsTracker.isGranted(this)
-        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val ignoringBattery = pm?.isIgnoringBatteryOptimizations(packageName) == true
-        val hasNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        } else true
-
-        val running = CollectorService.isRunning
-        val paused = Prefs.isCurrentlyPaused(this)
-        val mode = Prefs.getMotionMode(this)
-
-        when {
-            !running -> {
-                tvStatusBadge.text = "⚪ 服务未运行 (请先完成下方绿灯授权后启动)"
-                tvStatusBadge.setTextColor(Color.parseColor("#DC2626"))
-                btnToggleService.text = "启动 KnowMe 常驻采集"
-            }
-            paused -> {
-                val untilStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(Prefs.getPausedUntilMs(this)))
-                tvStatusBadge.text = "⏸️ 已暂停记录 (将于 $untilStr 自动恢复)"
-                tvStatusBadge.setTextColor(Color.parseColor("#D97706"))
-                btnToggleService.text = "停止常驻服务"
-            }
-            mode == "stationary_sleep" -> {
-                tvStatusBadge.text = "🌙 静止省电休眠中 (GPS 已挂起，移动/断 Wi-Fi 秒级唤醒)"
-                tvStatusBadge.setTextColor(Color.parseColor("#0284C7"))
-                btnToggleService.text = "停止常驻服务"
-            }
-            else -> {
-                tvStatusBadge.text = "🟢 正在运行采集 ($mode)"
-                tvStatusBadge.setTextColor(Color.parseColor("#059669"))
-                btnToggleService.text = "停止常驻服务"
-            }
+    override fun retain(enabled: Boolean) {
+        worker.execute {
+            QueueDb.get(this).setRouteHistoryEnabled(enabled)
+            uiHandler.post { refreshUi() }
         }
-
-        btnPause30m.text = if (paused) "立即恢复采集" else "暂停 30 分钟"
-
-        val fixMs = Prefs.getLastFixMs(this)
-        val fixTimeStr = if (fixMs > 0) SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(fixMs)) else "--:--:--"
-        tvLastFix.text = "最近位置 ($fixTimeStr)：${Prefs.getLastFixDesc(this)}"
-
-        val qdb = QueueDb.get(this)
-        val todayPts = qdb.getTodayFixCount(todayStartMs())
-        val (qCount, oldestMs) = qdb.getQueueStats()
-        val oldestStr = if (qCount > 0 && oldestMs > 0) {
-            " (最早 " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(oldestMs)) + ")"
-        } else ""
-        val usageStr = UsageEventsTracker.getTodaySummaryText(this)
-        tvMetrics.text = "今日已采定位：$todayPts 点  |  本地待传队列：$qCount 条$oldestStr\n$usageStr"
-
-        val syncOkMs = Prefs.getLastSyncOkMs(this)
-        val syncTimeStr = if (syncOkMs > 0) SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(syncOkMs)) else "无"
-        tvSyncState.text = "同步状态：${Prefs.getLastSyncMsg(this)} (最近成功: $syncTimeStr)"
-
-        setRowState(rowFineLoc, hasFine, "1. 前台精确定位权限 (高德 Wi-Fi 认店与 GPS 必需)", "点击授权")
-        setRowState(rowBgLoc, hasBg, "2. 后台定位「始终允许」 (锁屏持续记录路线必需)", "点击去选始终允许")
-        setRowState(rowUsage, hasUsage, "3. 使用情况访问权限 (统计微信等 App 时长必需)", "点击去开启")
-        setRowState(rowBattery, ignoringBattery, "4. 省电策略「无限制」 (防止夜间睡眠被杀后台)", "点击一键豁免")
-        setRowState(rowNotif, hasNotif, "5. 常驻状态栏通知权限 (显示实时点数与队列)", "点击授权")
     }
 
-    private fun setRowState(tv: TextView, ok: Boolean, title: String, actionHint: String) {
-        if (ok) {
-            tv.text = "✅ $title"
-            tv.setTextColor(Color.parseColor("#059669"))
-        } else {
-            tv.text = "🔴 $title  → [$actionHint]"
-            tv.setTextColor(Color.parseColor("#DC2626"))
+    override fun clearHistory() {
+        AlertDialog.Builder(this).setTitle("清空本机轨迹？")
+            .setMessage("最近 7 天的本机轨迹将被删除，无法撤销。不会删除待上传或已同步的数据。")
+            .setNegativeButton("取消",null).setPositiveButton("清空") { _,_ ->
+                worker.execute {
+                    QueueDb.get(this).clearRouteHistory()
+                    uiHandler.post {
+                        if (visible) {
+                            toast("已清空本机轨迹")
+                            refreshUi()
+                        }
+                    }
+                }
+            }.show()
+    }
+
+    override fun permission(index: Int) {
+        when (index) {
+            0 -> requestForegroundPermissions()
+            1 -> requestBackgroundLocation()
+            2 -> openUsageAccessSettings()
+            3 -> requestIgnoreBatteryOptimizations()
+            4 -> if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),101)
+                else openAppDetails()
         }
+    }
+
+    override fun manageAssist() {
+        val current = UsageAssistService.connected
+        if (current != null) {
+            AlertDialog.Builder(this).setTitle("关闭双开时长？")
+                .setMessage("将停止补计微信和抖音，已记录的时间不变。Android 常规统计和定位不受影响。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("关闭服务") { _, _ -> current.disableSelf() }.show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("开启双开时长")
+            .setMessage("开启后，KnowMe 会在记录期间全天接收应用切换，补计主屏上微信和抖音的使用时间。系统会授予读取窗口的能力。计时只看应用包名、时间和窗口焦点，不查看聊天、不截图。\n\n合并后的应用名、包名和起止时间会按现有设置同步到电脑。只有点「读取小米今日统计」才会检查小米设置页面，最多 25 秒，读数仅存本机。\n\n请在无障碍设置中选择「KnowMe 知我 · 双开时长」。可随时暂停或关闭。")
+            .setNegativeButton("暂不开启",null)
+            .setPositiveButton("同意，去设置") { _, _ ->
+                try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                catch (_: Exception) { toast("请手动在系统设置里打开「无障碍」") }
+            }.show()
+    }
+
+    override fun readToday() {
+        val service = UsageAssistService.connected ?: return manageAssist()
+        fun open(action: String) = try {
+            startActivity(Intent(action).setPackage(XiaomiPage.PACKAGE))
+            true
+        } catch (_: android.content.ActivityNotFoundException) { false }
+          catch (_: SecurityException) { false }
+        service.startRead()
+        if (!open(XiaomiPage.ACTION) && !open("miui.action.usagestas.MAIN")) {
+            service.cancelRead()
+            toast("未找到小米统计页，本机可能不支持")
+        }
+    }
+
+    override fun guide() {
+        AlertDialog.Builder(this)
+            .setTitle("小米澎湃 OS 后台运行")
+            .setMessage("1. 打开应用详情，将省电策略设为「无限制」。\n\n2. 在应用设置里允许后台自启动。\n\n3. 打开最近任务，长按 KnowMe 并锁定卡片。")
+            .setPositiveButton("打开应用详情") { _,_ -> openAppDetails() }
+            .setNegativeButton("知道了", null).show()
     }
 
     private fun requestForegroundPermissions() {
@@ -341,17 +339,20 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        requestPermissions(perms.toTypedArray(), REQ_PERMS_FOREGROUND)
+        requestPermissions(perms.toTypedArray(), 101)
     }
 
     private fun requestBackgroundLocation() {
         if (!CollectorService.hasLocationPermission(this)) {
-            Toast.makeText(this, "请先开启第 1 项前台精确定位，再开启始终允许", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "请先开启精确定位，再选择始终允许", Toast.LENGTH_SHORT).show()
             requestForegroundPermissions()
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_PERM_BG_LOCATION)
+        if (Build.VERSION.SDK_INT >= 30) {
+            toast("在定位权限里选择「始终允许」")
+            openAppDetails()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 102)
         }
     }
 
@@ -382,20 +383,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showHyperOsKeepAliveDialog() {
-        AlertDialog.Builder(this)
-            .setTitle("小米澎湃 OS 锁屏 8 小时不断连设置")
-            .setMessage(
-                "完成以下 3 个开关，以后哪怕重启或锁屏睡一晚也稳如磐石：\n\n" +
-                "① 应用设置页 →「省电策略」选【无限制】\n" +
-                "② 应用设置页 → 开启【后台自启动】\n" +
-                "③ 上滑调出多任务卡片 → 长按或下拉 KnowMe 卡片点击【小锁图标加锁】"
-            )
-            .setPositiveButton("去 KnowMe 应用详情页设置") { _, _ -> openAppDetails() }
-            .setNegativeButton("我知道了", null)
-            .show()
-    }
-
     private fun openAppDetails() {
         try {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -407,75 +394,12 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (CollectorService.hasLocationPermission(this) && Prefs.isTrackingEnabled(this) && !CollectorService.isRunning) {
-            CollectorService.startSafely(this)
+        if (CollectorService.hasLocationPermission(this) && !CollectorService.isRunning) {
+            if (starting) toggle()
+            else if (Prefs.isTrackingEnabled(this)) CollectorService.startSafely(this)
         }
+        starting = false
         refreshUi()
     }
 
-    private fun makeCard(): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.WHITE)
-                setStroke(dp(1), Color.parseColor("#E2E8F0"))
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(14) }
-        }
-    }
-
-    private fun makeSectionTitle(title: String): TextView = TextView(this).apply {
-        text = title
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        setTypeface(null, Typeface.BOLD)
-        setTextColor(Color.parseColor("#0F172A"))
-        setPadding(0, 0, 0, dp(8))
-    }
-
-    private fun makeLabel(label: String): TextView = TextView(this).apply {
-        text = label
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        setTextColor(Color.parseColor("#64748B"))
-        setPadding(0, dp(6), 0, dp(2))
-    }
-
-    private fun makeCheckRow(onClick: () -> Unit): TextView = TextView(this).apply {
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-        setPadding(dp(8), dp(9), dp(8), dp(9))
-        setOnClickListener { onClick() }
-    }
-
-    private fun makeActionButton(title: String, hexColor: String, onClick: () -> Unit): Button {
-        return Button(this).apply {
-            text = title
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(10).toFloat()
-                setColor(Color.parseColor(hexColor))
-            }
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun dp(v: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
-
-    private fun todayStartMs(): Long {
-        return Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-    }
 }

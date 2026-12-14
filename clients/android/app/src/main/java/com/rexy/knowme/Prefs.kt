@@ -1,5 +1,7 @@
 package com.rexy.knowme
 
+import com.rexy.knowme.collector.UsageEventsTracker
+
 import android.content.Context
 import android.content.SharedPreferences
 
@@ -22,18 +24,32 @@ object Prefs {
     }
 
     fun getWriteToken(ctx: Context): String {
-        val saved = sp(ctx).getString("write_token", null)
-        return (if (!saved.isNullOrBlank()) saved else BuildConfig.DEFAULT_WRITE_TOKEN).trim()
+        return sp(ctx).getString("write_token", "").orEmpty().trim()
     }
 
     fun setWriteToken(ctx: Context, token: String) {
         sp(ctx).edit().putString("write_token", token.trim()).apply()
     }
 
+    // Bind a grant to its original server. Editing the uploader must never redirect it.
+    fun routeUrl(ctx: Context): String =
+        sp(ctx).getString("route_url", null) ?: getServerUrl(ctx)
+
+    fun routeToken(ctx: Context): String = sp(ctx).getString("route_token", null).orEmpty()
+
+    fun saveRoute(ctx: Context, url: String, token: String) {
+        sp(ctx).edit().putString("route_url", url).putString("route_token", token).apply()
+    }
+
+    fun forgetRoute(ctx: Context) {
+        sp(ctx).edit().remove("route_url").remove("route_token").apply()
+    }
+
     fun isTrackingEnabled(ctx: Context): Boolean =
         sp(ctx).getBoolean("tracking_enabled", true)
 
     fun setTrackingEnabled(ctx: Context, enabled: Boolean) {
+        if (enabled != isTrackingEnabled(ctx)) UsageEventsTracker.recordTracking(ctx, enabled)
         sp(ctx).edit().putBoolean("tracking_enabled", enabled).apply()
     }
 
@@ -41,6 +57,7 @@ object Prefs {
         sp(ctx).getLong("paused_until_ms", 0L)
 
     fun setPausedUntilMs(ctx: Context, untilMs: Long) {
+        if (untilMs != getPausedUntilMs(ctx)) UsageEventsTracker.recordPause(ctx, untilMs)
         sp(ctx).edit().putLong("paused_until_ms", untilMs).apply()
     }
 
@@ -54,6 +71,13 @@ object Prefs {
 
     fun setPrivacyAgreed(ctx: Context, agreed: Boolean) {
         sp(ctx).edit().putBoolean("amap_privacy_agreed", agreed).apply()
+    }
+
+    // Loading street tiles is a separate choice from collecting location fixes.
+    fun mapEnabled(ctx: Context) = sp(ctx).getBoolean("street_map_enabled", false)
+
+    fun setMapEnabled(ctx: Context, enabled: Boolean) {
+        sp(ctx).edit().putBoolean("street_map_enabled", enabled).apply()
     }
 
     fun recordFixSummary(ctx: Context, tsMs: Long, desc: String, mode: String) {

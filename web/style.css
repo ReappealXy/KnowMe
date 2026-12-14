@@ -206,3 +206,15 @@ button:hover { opacity: 0.9; }
 .field-label { display: block; font-size: 12.5px; font-weight: 600; color: #334155; margin-top: 8px; }
 .status-note { margin-top: 10px; font-size: 13px; color: #0f172a; }
 .sep { border: none; border-top: 1px solid var(--border); margin: 18px 0 12px; }
+
+.route-link {
+  border-radius: 8px; padding: 8px 13px; text-decoration: none; font-size: 13px; font-weight: 600;
+}
+.route-grant { max-width: 620px; padding-top: 36px; }
+.route-grant .help-text { font-size: 14px; line-height: 1.65; }
+.route-grant button:disabled { opacity: .55; cursor: wait; }
+.route-grant code {
+  display: block; margin-bottom: 14px; padding: 14px; border-radius: 8px; background: #f1f5f9;
+  font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; user-select: all;
+}
+@media print { #routeSecret { display: none; } }

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'" />
+  <title>手机轨迹只读授权 · KnowMe 知我</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script defer src="/static/mobile-route.js"></script>
+</head>
+<body>
+  <main class="container route-grant">
+    <div class="card">
+      <div class="card-header brand">
+        <h1>手机轨迹只读授权</h1>
+        <span class="badge green">最近 7 天</span>
+      </div>
+      <p class="help-text">持码人可通过 HTTPS 查看今天和前 6 天的路线与停留位置。请只在自己的手机上使用。</p>
+      <p class="help-text">每次生成新码，旧码都会立即失效。撤销授权只会关闭在线查看，不影响上传和本机记录。</p>
+      <div class="form-row">
+        <button id="generate" class="btn-primary">生成授权码</button>
+        <button id="revoke" class="btn-ghost">撤销授权</button>
+      </div>
+      <div id="status" class="status-note" role="status"></div>
+      <div id="routeSecret" hidden>
+        <hr class="sep" />
+        <p class="help-text">在手机 KnowMe 打开「设置 → 电脑轨迹」，把下方内容填入「轨迹只读授权码」，点「保存并查看」。</p>
+        <code id="routeCode" translate="no"></code>
+        <button id="dismiss" class="btn-ghost">关闭并清除显示</button>
+      </div>
+    </div>
+    <a class="help-text" href="/">返回 KnowMe 私网看板</a>
+  </main>
+</body>
+</html>

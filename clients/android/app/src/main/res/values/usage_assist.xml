@@ -1,0 +1,4 @@
+<resources>
+    <string name="assist_name">KnowMe 知我 · 双开时长</string>
+    <string name="assist_description">根据前台切换补充微信、抖音在主屏上的使用时间，按现有同步设置上传应用名、包名和起止时间。计时不读取聊天内容。仅在你点按读取后查看小米今日统计，结果留在本机。可随时暂停或关闭。</string>
+</resources>

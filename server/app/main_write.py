@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict, deque
+from datetime import date, datetime, timedelta
 from typing import Deque, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -9,7 +10,8 @@ from fastapi.responses import JSONResponse
 
 from .config import Settings
 from .db import BatchConflictError, KnowMeDB
-from .schemas import IngestBatchRequest
+from .schemas import IngestBatchRequest, get_tz
+from .track import track_geojson
 
 MAX_BODY_BYTES = 512 * 1024  # 512 KiB
 AUTH_FAIL_WINDOW_S = 60.0
@@ -26,9 +28,7 @@ def _extract_token(request: Request) -> str:
 def create_write_app(
     settings: Optional[Settings] = None, db: Optional[KnowMeDB] = None
 ) -> FastAPI:
-    """Create the strictly write-only public ingress FastAPI app (:8090).
-    Physically excludes docs, query, dashboard, export, and admin routes.
-    """
+    """Public ingest plus a separately authorized 7-day mobile map view."""
     cfg = settings or Settings.from_env()
     store = db or KnowMeDB(cfg.db_path, report_tz=cfg.report_tz)
     auth_failures: Dict[str, Deque[float]] = defaultdict(deque)
@@ -38,11 +38,39 @@ def create_write_app(
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        redirect_slashes=False,
     )
 
     @app.get("/ingest/ping")
     async def ping() -> Dict[str, object]:
         return {"ok": True, "service": "knowme-write-only"}
+
+    @app.get("/api/v1/mobile/track/{local_date}")
+    def get_mobile_track(local_date: str, request: Request) -> Response:
+        headers = {"Cache-Control": "no-store"}
+        # Only trust the ASGI scheme (Uvicorn can restore it from a trusted TLS proxy).
+        if request.url.scheme != "https":
+            raise HTTPException(403, "HTTPS required", headers=headers)
+        auth = request.headers.getlist("authorization")
+        if (
+            len(auth) != 1
+            or not auth[0].lower().startswith("bearer ")
+            or not store.verify_mobile_route_token(auth[0][7:])
+        ):
+            raise HTTPException(401, "Mobile route token required", headers=headers)
+        if request.query_params:
+            raise HTTPException(400, "No query parameters supported", headers=headers)
+        try:
+            requested = date.fromisoformat(local_date)
+            if requested.isoformat() != local_date:
+                raise ValueError()
+        except ValueError:
+            raise HTTPException(400, "Date must be YYYY-MM-DD", headers=headers) from None
+        today = datetime.now(get_tz(store.report_tz)).date()
+        if not today - timedelta(days=6) <= requested <= today:
+            raise HTTPException(403, "Only the last seven report days are available", headers=headers)
+        segments = store.get_published_track(local_date)
+        return JSONResponse(track_geojson(segments, "gcj02"), media_type="application/geo+json", headers=headers)
 
     @app.post("/api/v1/ingest/batch")
     async def ingest_batch(request: Request) -> Response:

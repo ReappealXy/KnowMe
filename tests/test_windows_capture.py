@@ -1,4 +1,5 @@
 """Exercise the actual desktop sampler with simulated hardware and temporary storage."""
+import sqlite3
 import sys
 import threading
 from pathlib import Path
@@ -120,6 +121,55 @@ def test_checkpoints_do_not_inflate_visits_and_midnight(env):
     a.stats_db.record_session("cross","code.exe","Editor","test",midnight-60000,midnight+60000)
     assert env.day()["total_ms"] == 3660000
     assert a.stats_db.get_day_deep_dive("2026-12-14")["total_ms"] == 60000
+
+
+def test_overlapping_foreground_sessions_count_once_without_false_switches(env):
+    db = env.a.stats_db
+    minute = 60_000
+
+    def add(sid, start, end, exe="chrome.exe", domain="example.org"):
+        db.record_session(sid, exe, exe, "title", START + start * minute, START + end * minute, domain)
+
+    add("first", 45, 75)
+    add("duplicate", 45, 75)
+    add("hidden", 50, 65, "other.exe", "")
+    add("tail", 60, 85)
+    add("editor", 80, 95, "code.exe", "")
+    add("covered", 81, 90)
+    day = env.day()
+    assert day["total_ms"] == 50 * minute
+    assert day["hourly_mins"][12:14] == [15, 35]
+    assert day["switches"] == 1
+    chrome, editor = day["apps"]
+    assert chrome["duration_ms"] == chrome["titles"][0]["duration_ms"] == 40 * minute
+    assert chrome["sessions_count"] == 1
+    assert editor["duration_ms"] == 10 * minute
+    assert editor["hourly_mins"][12:14] == [0, 10]
+    website, = day["websites"]
+    assert website["visits_count"] == 1
+    assert website["pages"][0]["duration_ms"] == day["web_total_ms"] == 40 * minute
+    assert day["web_hourly_mins"] == chrome["hourly_mins"] == website["hourly_mins"]
+    assert day["web_hourly_mins"][12:14] == [15, 25]
+    assert [(row["event_id"], (row["start_ms"] - START) // minute,
+             (row["end_ms"] - START) // minute) for row in day["timeline"]] == [
+        ("first", 45, 75), ("tail", 75, 85), ("editor", 85, 95)]
+    with sqlite3.connect(db.db_path) as conn:
+        assert conn.execute("SELECT count(*), sum(duration_ms) FROM local_pc_sessions").fetchone() == (6, 124 * minute)
+
+
+def test_live_overlap_is_ordered_and_clipped_at_midnight(env):
+    db = env.a.stats_db
+    midnight = int(datetime(2026, 12, 13).timestamp() * 1000)
+    minute = 60_000
+    db.record_session("old", "editor.exe", "Editor", "", midnight - minute, midnight + 5 * minute)
+    db.record_session("later", "player.exe", "Player", "", midnight + 8 * minute, midnight + 15 * minute)
+    live = (*EDITOR, "", "", "")
+    day = db.get_day_deep_dive(DAY, live, midnight + 2 * minute, midnight + 10 * minute)
+    assert day["total_ms"] == 15 * minute
+    assert day["hourly_mins"][0] == 15
+    assert [r["duration_ms"] for r in day["timeline"]] == [5 * minute] * 3
+    assert [r["exe"] for r in day["timeline"]] == ["editor.exe", EDITOR[0], "player.exe"]
+    assert day["switches"] == 2
 
 
 def test_erase_and_pause(env):

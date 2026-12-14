@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import secrets
 import sqlite3
 import threading
 import time
@@ -281,6 +283,14 @@ CREATE TABLE IF NOT EXISTS life_events (
     UNIQUE(source_id, event_id)
 );
 CREATE INDEX IF NOT EXISTS idx_life_ts ON life_events(ts_ms);
+
+-- One independently revocable, read-only public mobile route credential.
+-- The plaintext bearer token is never persisted.
+CREATE TABLE IF NOT EXISTS mobile_route_tokens (
+    token_id        INTEGER PRIMARY KEY CHECK (token_id = 1),
+    token_sha256    TEXT NOT NULL,
+    created_ms      INTEGER NOT NULL
+);
 """
 
 
@@ -313,6 +323,67 @@ class KnowMeDB:
                     conn.execute("ALTER TABLE usage_sessions ADD COLUMN event_id TEXT")
             finally:
                 conn.close()
+
+    def rotate_mobile_route_token(self) -> str:
+        """Atomically rotate the sole public mobile read token."""
+        token = "km_route_" + secrets.token_urlsafe(32)
+        with self._write_lock:
+            conn = self.connect(full_sync=True)
+            try:
+                conn.execute(
+                    """INSERT INTO mobile_route_tokens(token_id,token_sha256,created_ms)
+                       VALUES(1,?,?) ON CONFLICT(token_id) DO UPDATE SET
+                       token_sha256=excluded.token_sha256,created_ms=excluded.created_ms""",
+                    (_sha256_hex(token), int(time.time() * 1000)),
+                )
+                return token
+            finally:
+                conn.close()
+
+    def revoke_mobile_route_token(self) -> bool:
+        with self._write_lock:
+            conn = self.connect(full_sync=True)
+            try:
+                cur = conn.execute("DELETE FROM mobile_route_tokens WHERE token_id=1")
+                return cur.rowcount > 0
+            finally:
+                conn.close()
+
+    def verify_mobile_route_token(self, token: str) -> bool:
+        if not token.startswith("km_route_") or len(token) != 52:
+            return False
+
+        candidate = _sha256_hex(token)
+        conn = self.connect()
+        try:
+            row = conn.execute(
+                "SELECT token_sha256 FROM mobile_route_tokens WHERE token_id=1"
+            ).fetchone()
+        finally:
+            conn.close()
+        return bool(row and hmac.compare_digest(str(row["token_sha256"]), candidate))
+
+    def get_published_track(self, local_date: str) -> List[Dict[str, Any]]:
+        """Read only the last committed map segments. The private worker computes updates."""
+        conn = self.connect()
+        try:
+            rows = conn.execute(
+                """SELECT seg_type,start_ms,end_ms,duration_s,center_lat,center_lon,
+                          place_name,name_source,distance_m,mode_guess,raw_path_json,matched_path_json
+                   FROM spatial_segments WHERE local_date=? AND seg_type IN ('stay','brief_stop','trip')
+                   ORDER BY start_ms""", (local_date,),
+            ).fetchall()
+        finally:
+            conn.close()
+        segments = []
+        for row in rows:
+            segment = dict(row)
+            for key in ("raw_path", "matched_path"):
+                path = segment.pop(key + "_json")
+                if path:
+                    segment[key] = json.loads(path)
+            segments.append(segment)
+        return segments
 
     @staticmethod
     def _event_digest(ev: IngestEvent) -> str:

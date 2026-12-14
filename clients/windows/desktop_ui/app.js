@@ -282,6 +282,8 @@
     }
     if (state.tab === "journal") saveJournalDraftFor(state.date);
     state.date = nextDate;
+    state.remoteDay = null;
+    state.pcDay = null;
     datePicker.value = nextDate;
     state.openHours.clear();
     state.tlLock = null;
@@ -362,7 +364,7 @@
       state.mapInstance.setMapStyle(theme === "light" ? "amap://styles/normal" : "amap://styles/darkblue");
     }
   }
-  applyTheme(document.documentElement.dataset.theme || "dark");
+  applyTheme(document.documentElement.dataset.theme || "light");
 
   document.getElementById("btnToggleTheme").addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
@@ -560,6 +562,8 @@
         }
       }
       if (state.date === todayStr()) {
+        const now = document.getElementById("reviewNow");
+        if (now) now.textContent = reviewLiveStatus(st);
         document.getElementById("roPcFocus").textContent = fmtDurMs(st.today_total_ms);
         document.getElementById("roPcSub").textContent = `切换 ${st.switches_today || 0} 次 · 队列 ${st.queue_depth || 0} 条`;
       }
@@ -683,17 +687,16 @@
     const dayBounds = window.KnowMeData
       ? window.KnowMeData.zonedDayBounds(state.date, rd.tz || Intl.DateTimeFormat().resolvedOptions().timeZone)
       : { start_ms: new Date(`${state.date}T00:00:00`).getTime(), end_ms: new Date(`${state.date}T00:00:00`).getTime() + 86400000 };
-    const dayStart = dayBounds.start_ms;
-    const dayEnd = dayBounds.end_ms;
-    const localPcUnion = window.KnowMeData ? window.KnowMeData.intervalUnionMs(pcTimeline, dayStart, dayEnd) : 0;
-    const effectivePcMs = Math.max(pcMs, t.pc_active_ms || 0, localPcUnion);
-    const calculatedUnion = window.KnowMeData
-      ? window.KnowMeData.intervalUnionMs([...phoneTimeline, ...pcTimeline], dayStart, dayEnd)
-      : 0;
-    const unionMs = Math.max(t.combined_screen_union_ms || 0, calculatedUnion, effectivePcMs);
+    const {start_ms, end_ms} = dayBounds;
+    const duration = rows => KnowMeData.intervalUnionMs(rows, start_ms, end_ms);
+    const effectivePcMs = pcTimeline.length ? duration(pcTimeline) : Math.max(pcMs, t.pc_active_ms || 0);
+    const phoneMs = phoneTimeline.length ? duration(phoneTimeline) : t.phone_active_ms || 0;
+    const complete = (pcTimeline.length || !effectivePcMs) && (phoneTimeline.length || !phoneMs);
+    const unionMs = complete ? duration([...phoneTimeline, ...pcTimeline])
+      : Math.max(t.combined_screen_union_ms || 0, effectivePcMs, phoneMs);
 
     setRollMetric("roScreenUnion", fmtDurMs(unionMs));
-    document.getElementById("roScreenSub").textContent = `手机 ${fmtDurMs(t.phone_active_ms)} · 电脑 ${fmtDurMs(effectivePcMs)}`;
+    document.getElementById("roScreenSub").textContent = `手机 ${fmtDurMs(phoneMs)} · 电脑 ${fmtDurMs(effectivePcMs)}`;
 
     setRollMetric("roSpatial", `${((t.trip_distance_m || 0) / 1000).toFixed(2)} km`);
     const mergedStaysForKpi = mergeSpatialForTimeline(rd.spatial_segments || []).filter(isSpatialStop);
@@ -736,7 +739,7 @@
     hrSeries: [],
     stressSeries: [],
     scopeLabel: "全天 24h",
-    chapters: [],
+    dEnd: 86400000,
   };
 
   const JUMP_LABELS = {
@@ -834,7 +837,7 @@
     return userFacing.length ? [...userFacing, ...sorted.filter(([name]) => PHONE_AMBIENT_NOISE.has(name))] : sorted;
   }
 
-  function clusterUsageForTimeline(rawSessions, maxGapMs, kind) {
+  function clusterUsageForTimeline(rawSessions, maxGapMs) {
     const sorted = (Array.isArray(rawSessions) ? rawSessions : [])
       .filter((u) => u && Number(u.end_ms) > Number(u.start_ms))
       .sort((a, b) => a.start_ms - b.start_ms);
@@ -843,56 +846,36 @@
     for (const u of sorted) {
       const s = Number(u.start_ms);
       const e = Number(u.end_ms);
-      const dur = Math.max(0, Number(u.duration_ms != null ? u.duration_ms : (e - s)));
-      if (dur <= 0 && e <= s) continue;
-      const fullApp = friendlyAppLabel(u, false);
-      const shortApp = friendlyAppLabel(u, true);
-
-      const last = clusters[clusters.length - 1];
+      const last = clusters.at(-1);
       if (last && s - last.e <= maxGapMs) {
         last.e = Math.max(last.e, e);
-        last.activeMs += dur;
-        last.count += 1;
-        last.appsMap.set(fullApp, (last.appsMap.get(fullApp) || 0) + dur);
-        last.shortMap.set(shortApp, (last.shortMap.get(shortApp) || 0) + dur);
+        last.rows.push(u);
       } else {
-        const appsMap = new Map([[fullApp, dur]]);
-        const shortMap = new Map([[shortApp, dur]]);
-        clusters.push({
-          s,
-          e,
-          activeMs: dur,
-          count: 1,
-          appsMap,
-          shortMap,
-        });
+        clusters.push({ s, e, rows: [u] });
       }
     }
 
-    const isPhone = kind === "phone";
     return clusters.map((c, idx) => {
-      const topApps = sortFeaturedApps(c.appsMap.entries(), isPhone);
-      const topShort = sortFeaturedApps(c.shortMap.entries(), isPhone);
+      const {topApps, topShort, totalMs} = summarizeUsageInWindow(c.rows, c.s, c.e);
       const leadShort = topShort[0] ? topShort[0][0] : "专注";
       const leadFull = topApps[0] ? topApps[0][0] : "专注";
       const extraCount = Math.max(0, topApps.length - 1);
-      const durTxt = fmtDurMs(c.activeMs);
+      const durTxt = fmtDurMs(totalMs);
       const detailBreakdown = topApps
         .slice(0, 3)
         .map(([n, ms]) => `${n} ${fmtDurMs(ms)}`)
         .join(" · ");
       return {
-        id: `${kind}-cl-${idx}-${c.s}`,
+        id: `pc-cl-${idx}-${c.s}`,
         s: c.s,
         e: c.e,
-        activeMs: c.activeMs,
-        cls: kind === "pc" ? "c-pc" : "c-phone",
-        screenDev: kind,
+        cls: "c-pc",
+        screenDev: "pc",
         inlineFull: `${leadShort}${extraCount > 0 ? ` 等${topApps.length}项` : ""} · ${durTxt}`,
         inlineShort: `${leadShort} · ${durTxt}`,
         inlineTiny: leadShort,
         durLabel: durTxt,
-        title: `${kind === "pc" ? "电脑专注簇" : "手机使用簇"} (${durTxt})`,
+        title: `电脑使用 · ${durTxt}`,
         text: `${detailBreakdown || `${leadFull} ${durTxt}`}`,
       };
     });
@@ -903,25 +886,12 @@
   }
 
   function summarizeUsageInWindow(rawSessions, ws, we, preferUserApps = false) {
-    let totalMs = 0;
-    const byApp = new Map();
-    const byShort = new Map();
-    for (const u of rawSessions || []) {
-      if (!u || u.end_ms <= u.start_ms) continue;
-      const ov = overlapSpanMs(u.start_ms, u.end_ms, ws, we);
-      if (ov <= 0) continue;
-      const span = Math.max(1, u.end_ms - u.start_ms);
-      const rawDur = u.duration_ms != null ? Number(u.duration_ms) : span;
-      const partMs = rawDur * (ov / span);
-      totalMs += partMs;
-      const fullApp = friendlyAppLabel(u, false);
-      const shortApp = friendlyAppLabel(u, true);
-      byApp.set(fullApp, (byApp.get(fullApp) || 0) + partMs);
-      byShort.set(shortApp, (byShort.get(shortApp) || 0) + partMs);
+    const result = KnowMeData.summarizeUsage(rawSessions, ws, we, friendlyAppLabel);
+    if (preferUserApps) {
+      result.topApps = sortFeaturedApps(result.topApps, true);
+      result.topShort = sortFeaturedApps(result.topShort, true);
     }
-    const topApps = sortFeaturedApps(byApp.entries(), preferUserApps);
-    const topShort = sortFeaturedApps(byShort.entries(), preferUserApps);
-    return { totalMs: Math.round(totalMs), topApps, topShort };
+    return result;
   }
 
   function summarizeSpatialInWindow(mergedSpatial, ws, we) {
@@ -985,225 +955,109 @@
     return cnt > 0 ? { avg: Math.round(sum / cnt), min: minHr, max: maxHr, count: cnt } : null;
   }
 
-  function periodPrefixOfMs(ms, d0) {
-    const hr = (ms - d0) / 3600000;
-    if (hr < 5.5) return "深夜";
-    if (hr < 8.5) return "清晨";
-    if (hr < 12) return "上午";
-    if (hr < 14) return "午间";
-    if (hr < 18) return "午后";
-    return "晚间";
+  function reviewLiveStatus(current) {
+    if (current.paused) return "已暂停记录";
+    const live = current.cur_app;
+    return live ? `正在使用 ${friendlyAppLabel(live, true)}` : current.state_label || "暂无电脑活动";
   }
 
-  function buildStoryChapters(d0, sleeps, mergedSpatial, pcTl, phoneTl, workouts, hrSeries) {
-    const dEnd = d0 + 86400000;
-    let maxSeen = d0;
-    const bump = (ms) => {
-      if (ms && ms > maxSeen) maxSeen = Math.min(dEnd, ms);
-    };
-    sleeps.forEach((s) => bump(s.wake_ms));
-    mergedSpatial.forEach((s) => bump(s.end_ms));
-    pcTl.forEach((u) => bump(u.end_ms));
-    phoneTl.forEach((u) => bump(u.end_ms));
-    workouts.forEach((w) => bump(w.end_ms));
-    if (state.date === todayStr()) bump(Date.now());
-    if (maxSeen <= d0 + 60000) return [];
-
-    // Find earliest active data start so we don't start at 00:00 if nothing happened until later
-    let minSeen = maxSeen;
-    const lower = (ms) => {
-      if (ms && ms < minSeen) minSeen = Math.max(d0, ms);
-    };
-    sleeps.forEach((s) => lower(s.bed_ms));
-    mergedSpatial.forEach((s) => lower(s.start_ms));
-    pcTl.forEach((u) => lower(u.start_ms));
-    phoneTl.forEach((u) => lower(u.start_ms));
-    workouts.forEach((w) => lower(w.start_ms));
-    if (minSeen - d0 <= 45 * 60000) minSeen = d0;
-
-    // Anchor structural events: Sleep, Workouts, Significant Trips
-    const anchors = [];
-    sleeps.forEach((s) => {
-      const cs = Math.max(d0, s.bed_ms);
-      const ce = Math.min(dEnd, s.wake_ms);
-      if (ce - cs >= 10 * 60000) {
-        anchors.push({ s: cs, e: ce, kind: "sleep", ref: s });
+  function drawStory(model) {
+    const feed = document.getElementById("reviewFeed");
+    const band = document.getElementById("reviewBand");
+    const active = feed.querySelector("details[open]")?.dataset.key;
+    const focused = feed.contains(document.activeElement) && document.activeElement.closest("details")?.dataset.key;
+    const {dStart, dEnd, hrSeries} = model;
+    const isToday = todayStr() === state.date;
+    const now = Date.now();
+    const events = KnowMeReview.buildDay(model, now, friendlyAppLabel);
+    const pos = t => `${(t-dStart)*100/(dEnd-dStart)}%`;
+    const rows = [], bands = [];
+    const label = t => t === dEnd ? "24:00" : fmtHm(t);
+    const icon = cls => `<i class="review-dot c-${cls}"></i>`;
+    const details = (name,group) => !group.totalMs ? "" : `
+      <section><b>${name} · ${fmtDurMs(group.totalMs)}</b>
+        ${group.topApps.map(([n,ms])=>`<div class="review-app"><span>${esc(n)}</span>
+        <meter min="0" max="${group.totalMs}" value="${ms}"></meter><strong>${fmtDurMs(ms)}</strong></div>`).join("")}</section>`;
+    const current = state.localState || {state_label:"正在读取本机状态"};
+    events.forEach(({type,s,e,data,title,place,value,pc,phone},i) => {
+      if(type==="wake") {
+        rows.push(`<div class="review-event review-wake"><time>${label(s)}</time>${icon("stay")}<span>${title}</span></div>`);
+        return;
       }
+      const key = `${s}-${type}`;
+      const hr = summarizeHrInWindow(hrSeries,s,e);
+      const note = [];
+      if (place && type!=="stay") note.push(place);
+      if(type==="sleep") {
+        [["deep_min","深睡"],["light_min","浅睡"],["rem_min","快速眼动"]].forEach(([k,n])=>{
+          if(data[k]) note.push(n+" "+fmtDurMs(data[k]*60000));
+        });
+      }
+      if(type==="trip" && data.distance_m) note.push(`${(data.distance_m/1000).toFixed(2)} km`);
+      if(type==="sport" && data.calories_kcal) note.push(`${Math.round(data.calories_kcal)} kcal`);
+      const lead = type==="phone" ? phone : pc;
+      if (lead.totalMs) note.push(lead.topShort.slice(0,2).map(x=>x[0]).join("、"));
+      if (type!=="phone" && phone.totalMs) note.push(`手机 ${fmtDurMs(phone.totalMs)}`);
+      if (hr) note.push(`平均心率 ${hr.avg} bpm`);
+      const caption = `${label(s)} 至 ${label(e)} ${title}`;
+      bands.push(`<button class="c-${type}" data-target="${i}" style="left:${pos(s)};width:${pos(dStart+e-s)}" title="${esc(caption)}" aria-label="${esc(caption)}"></button>`);
+      const extra = [details("电脑",pc),details("手机",phone)].join("");
+      rows.push(`<details class="review-event" data-key="${key}" id="review-event-${i}" ${key===active?"open":""} name="reviewDay">
+        <summary>
+          <time>${label(s)}<small>${label(e)}</small></time>${icon(type)}
+          <span class="review-copy"><strong>${esc(title)}</strong><span>${esc(note.join(" · "))}</span></span>
+          <b class="review-length">${fmtDurMs(value)}</b><span class="review-chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="review-body">${extra ? `<div class="review-stats">${extra}</div>` : ""}
+          <div class="review-links">${hr ? `<span>心率 ${hr.min}–${hr.max} bpm</span>`:""}
+          <button type="button" class="link-btn" data-event="${i}">在时间轴查看 →</button></div>
+        </div></details>`);
     });
-    workouts.forEach((w) => {
-      const cs = Math.max(d0, w.start_ms);
-      const ce = Math.min(dEnd, w.end_ms);
-      if (ce - cs >= 5 * 60000 && !anchors.some((a) => overlapSpanMs(cs, ce, a.s, a.e) > 0)) {
-        anchors.push({ s: cs, e: ce, kind: "sport", ref: w });
-      }
-    });
-    mergedSpatial.forEach((seg) => {
-      if (seg.seg_type !== "trip") return;
-      const cs = Math.max(d0, seg.start_ms);
-      const ce = Math.min(dEnd, seg.end_ms);
-      if (
-        (ce - cs >= 8 * 60000 || (seg.distance_m || 0) >= 600) &&
-        !anchors.some((a) => overlapSpanMs(cs, ce, a.s, a.e) > 0)
-      ) {
-        anchors.push({ s: cs, e: ce, kind: "trip", ref: seg });
-      }
-    });
-    anchors.sort((a, b) => a.s - b.s);
-
-    // Fill awake intervals around anchors and split long awake windows on natural 06:00 / 12:00 / 18:00 boundaries
-    const rawSlices = [];
-    let cursor = minSeen;
-    const pushAwakeWindow = (ws, we) => {
-      if (we - ws < 8 * 60000) return;
-      const cuts = [d0 + 6 * 3600000, d0 + 12 * 3600000, d0 + 18 * 3600000];
-      let segStart = ws;
-      for (const cut of cuts) {
-        if (cut > segStart + 75 * 60000 && we - cut >= 75 * 60000 && we - segStart > 4.2 * 3600000) {
-          rawSlices.push({ s: segStart, e: cut, kind: "awake" });
-          segStart = cut;
-        }
-      }
-      rawSlices.push({ s: segStart, e: we, kind: "awake" });
-    };
-
-    for (const a of anchors) {
-      if (a.s > cursor) pushAwakeWindow(cursor, a.s);
-      rawSlices.push(a);
-      cursor = Math.max(cursor, a.e);
+    if (isToday) {
+      const status = reviewLiveStatus(current);
+      rows.push(`<div class="review-event review-now"><time>现在</time>${icon(current.paused?"gap":"stay")}<strong id="reviewNow">${esc(status)}</strong></div>`);
     }
-    if (maxSeen > cursor) pushAwakeWindow(cursor, maxSeen);
-
-    // Enrich each slice with real track facts and drop empty filler slices
-    const chapters = [];
-    rawSlices.forEach((sl, idx) => {
-      const pc = summarizeUsageInWindow(pcTl, sl.s, sl.e, false);
-      const ph = summarizeUsageInWindow(phoneTl, sl.s, sl.e, true);
-      const sp = summarizeSpatialInWindow(mergedSpatial, sl.s, sl.e);
-      const hr = summarizeHrInWindow(hrSeries, sl.s, sl.e);
-      const topPlace = sp.places[0] ? sp.places[0][0] : "";
-
-      if (sl.kind === "sleep") {
-        const s = sl.ref;
-        const durMs = (s.total_min ? s.total_min * 60000 : (sl.e - sl.s));
-        chapters.push({
-          id: `chap-${idx}-${sl.s}`,
-          s: sl.s,
-          e: sl.e,
-          dotCls: s.is_nap ? "c-sleep-rem" : "c-sleep",
-          jumpTab: "health",
-          title: s.is_nap ? "午间小憩" : "夜间睡眠",
-          badge: fmtDurMs(durMs),
-          line1: `深睡 ${s.deep_min || 0}m · 浅睡 ${s.light_min || 0}m · REM ${s.rem_min || 0}m`,
-          line2: [topPlace, hr ? `均心率 ${hr.avg} bpm` : ""].filter(Boolean).join(" · ") || "手环睡眠分期已同步",
-        });
-        return;
-      }
-
-      if (sl.kind === "sport") {
-        const w = sl.ref;
-        chapters.push({
-          id: `chap-${idx}-${sl.s}`,
-          s: sl.s,
-          e: sl.e,
-          dotCls: "c-sport",
-          jumpTab: "health",
-          title: w.sport_name || "专项运动",
-          badge: `${Math.round(w.calories_kcal || 0)} kcal`,
-          line1: `运动时长 ${fmtDurMs(sl.e - sl.s)}${w.avg_hr ? ` · 均心率 ${w.avg_hr} bpm` : ""}`,
-          line2: topPlace || "运动体征已记录",
-        });
-        return;
-      }
-
-      if (sl.kind === "trip") {
-        const seg = sl.ref;
-        const km = ((seg.distance_m || 0) / 1000).toFixed(2);
-        chapters.push({
-          id: `chap-${idx}-${sl.s}`,
-          s: sl.s,
-          e: sl.e,
-          dotCls: "c-trip",
-          jumpTab: "map",
-          title: "外出移动行程",
-          badge: `${km} km`,
-          line1: `行程耗时 ${fmtDurMs(sl.e - sl.s)}${hr ? ` · 心率 ${hr.avg} bpm` : ""}`,
-          line2: pc.totalMs > 0 || ph.totalMs > 0
-            ? `途中使用 ${ph.topShort[0] ? ph.topShort[0][0] : (pc.topShort[0] ? pc.topShort[0][0] : "屏幕")}`
-            : "点击锁定并在足迹地图回放轨迹",
-        });
-        return;
-      }
-
-      // Awake window
-      if (pc.totalMs < 30000 && ph.totalMs < 30000 && !topPlace && (sl.e - sl.s) < 25 * 60000) {
-        return;
-      }
-      const pfx = periodPrefixOfMs(sl.s + (sl.e - sl.s) * 0.35, d0);
-      let title = `${pfx}日常活动`;
-      let dotCls = "c-stay";
-      let jumpTab = "map";
-      let screenDev = null;
-      let badge = fmtDurMs(sl.e - sl.s);
-
-      if (pc.totalMs >= 12 * 60000 && pc.totalMs >= ph.totalMs) {
-        title = `${pfx}电脑专注`;
-        dotCls = "c-pc";
-        jumpTab = "screen";
-        screenDev = "pc";
-        badge = `电脑 ${fmtDurMs(pc.totalMs)}`;
-      } else if (ph.totalMs >= 10 * 60000) {
-        title = `${pfx}手机活跃`;
-        dotCls = "c-phone";
-        jumpTab = "screen";
-        screenDev = "phone";
-        badge = `手机 ${fmtDurMs(ph.totalMs)}`;
-      } else if (pc.totalMs > 0) {
-        dotCls = "c-pc";
-        jumpTab = "screen";
-        screenDev = "pc";
-        badge = `电脑 ${fmtDurMs(pc.totalMs)}`;
-      } else if (ph.totalMs > 0) {
-        dotCls = "c-phone";
-        jumpTab = "screen";
-        screenDev = "phone";
-        badge = `手机 ${fmtDurMs(ph.totalMs)}`;
-      } else if (topPlace) {
-        title = `${pfx}停留 · ${topPlace}`;
-      }
-
-      const line1Parts = [];
-      if (topPlace) line1Parts.push(topPlace);
-      if (sp.tripDistM >= 250) line1Parts.push(`移动 ${(sp.tripDistM / 1000).toFixed(1)} km`);
-      if (hr) line1Parts.push(`心率 ${hr.avg} bpm`);
-      const line1 = line1Parts.join(" · ") || "在位活跃时段";
-
-      const screenParts = [];
-      if (pc.totalMs >= 15000) {
-        const pcNames = pc.topShort.slice(0, 2).map(([n]) => n).join(" / ");
-        screenParts.push(`电脑 ${fmtDurMs(pc.totalMs)}${pcNames ? ` (${pcNames})` : ""}`);
-      }
-      if (ph.totalMs >= 15000) {
-        const phNames = ph.topShort.slice(0, 2).map(([n]) => n).join(" / ");
-        screenParts.push(`手机 ${fmtDurMs(ph.totalMs)}${phNames ? ` (${phNames})` : ""}`);
-      }
-      const line2 = screenParts.join(" · ") || "该时段无屏幕操作记录";
-
-      chapters.push({
-        id: `chap-${idx}-${sl.s}`,
-        s: sl.s,
-        e: sl.e,
-        dotCls,
-        jumpTab,
-        screenDev,
-        title,
-        badge,
-        line1,
-        line2,
-      });
-    });
-
-    return chapters.slice(0, 6);
+    const elapsed = Math.max(dStart,Math.min(dEnd,now));
+    const gap = elapsed>dStart ? `<i class="review-past" style="width:${pos(elapsed)}"></i>`:"";
+    band.innerHTML = `<div class="review-colorbar">${gap}${bands.join("")}</div>
+       <div class="review-scale">${[0,4,8,12,16,20,24].map(h=>`<span>${String(h).padStart(2,"0")}:00</span>`).join("")}</div>`;
+    if (!bands.length) rows.unshift(`<div class="review-empty">${now<dStart?"这一天还没开始":state.remoteDay?"当天暂无活动记录":"暂无本机活动，等待同步"}</div>`);
+    // Keep chart positions and event IDs chronological, reverse only the reading order.
+    feed.innerHTML=rows.reverse().join("");
+    if(focused) feed.querySelector(`[data-key="${focused}"] summary`)?.focus({preventScroll:true});
+    band.onclick = event => {
+      const block=event.target.closest("[data-target]");
+      if(!block) return;
+      const item=document.getElementById(`review-event-${block.dataset.target}`);
+      item.open=true;
+      item.scrollIntoView({block:"nearest"});
+      item.querySelector("summary").focus({preventScroll:true});
+    };
+    feed.onclick = event => {
+      const link=event.target.closest("[data-event]");
+      if (!link) return;
+      const ch=events[link.dataset.event];
+      state.tlRange=[0,24];
+      state.tlLock={id:`review-${ch.s}`,s:ch.s,e:ch.e,title:ch.title};
+      document.querySelector('#reviewTabs [data-mode="tracks"]').click();
+      document.getElementById("review").scrollIntoView({block:"start"});
+    };
   }
+
+  const trackPanel = document.getElementById("reviewTracks");
+  document.querySelectorAll("#reviewTabs button").forEach(btn => {
+    btn.addEventListener("click",()=>{
+      const story=btn.dataset.mode==="story";
+      document.getElementById("reviewStory").hidden=!story;
+      trackPanel.hidden=story;
+      document.querySelectorAll("#reviewTabs button").forEach(other=>{
+        other.classList.toggle("is-on",other===btn);
+        other.setAttribute("aria-pressed",String(other===btn));
+      });
+      if(story) state.tlLock=null;
+      renderScrubberTimeline();
+    });
+  });
 
   function getScrubberLaneMetrics() {
     const stage = document.getElementById("scrubberStage");
@@ -1221,10 +1075,10 @@
     };
   }
 
-  function syncScrubberLockBand() {
+  function syncScrubberLockBand(lock = state.tlLock) {
     const band = document.getElementById("scrubberLockBand");
     if (!band) return;
-    const lock = state.tlLock;
+
     const wStart = scrubberModel.wStart;
     const wEnd = scrubberModel.wEnd;
     if (!lock || lock.e <= wStart || lock.s >= wEnd) {
@@ -1245,19 +1099,16 @@
 
   function buildDigestChipsForWindow(ws, we) {
     const chips = [];
-    const isFullDay = ws <= scrubberModel.dStart && we >= scrubberModel.dStart + 86400000;
+    const isFullDay = ws <= scrubberModel.dStart && we >= scrubberModel.dEnd;
     const rdTotals = (state.remoteDay && state.remoteDay.totals) || {};
     const sl = summarizeSleepInWindow(scrubberModel.sleeps, ws, we);
     const sp = summarizeSpatialInWindow(scrubberModel.mergedSpatial, ws, we);
     const pc = summarizeUsageInWindow(scrubberModel.pcTl, ws, we, false);
     const ph = summarizeUsageInWindow(scrubberModel.phoneTl, ws, we, true);
     const hr = summarizeHrInWindow(scrubberModel.hrSeries, ws, we);
-    const pcDisplayMs = isFullDay
-      ? Math.max(pc.totalMs, (state.pcDay && state.pcDay.total_ms) || 0, rdTotals.pc_active_ms || 0)
-      : pc.totalMs;
-    const phDisplayMs = isFullDay
-      ? Math.max(ph.totalMs, rdTotals.phone_active_ms || 0)
-      : ph.totalMs;
+    const pcDisplayMs = isFullDay && !scrubberModel.pcTl.length
+      ? Math.max(state.pcDay?.total_ms || 0, rdTotals.pc_active_ms || 0) : pc.totalMs;
+    const phDisplayMs = isFullDay && !scrubberModel.phoneTl.length ? rdTotals.phone_active_ms || 0 : ph.totalMs;
 
     if (sl.totalMs >= 60000) {
       const stageTxt = sl.deepMin || sl.remMin ? ` (深${sl.deepMin}m / REM ${sl.remMin}m)` : "";
@@ -1299,7 +1150,7 @@
       const jumpLabel = JUMP_LABELS[lk.jumpTab] || "打开详情视图";
       box.innerHTML = `
         <div class="si-main">
-          <span class="si-badge">已锁定 ${fmtHm(lk.s)}–${fmtHm(lk.e)}</span>
+          <span class="si-badge">已锁定 ${fmtHm(lk.s)}–${lk.e === scrubberModel.dEnd ? "24:00" : fmtHm(lk.e)}</span>
           ${lk.title ? `<span class="si-chip"><b>${esc(lk.title)}</b></span>` : ""}
           ${chips.length ? chips.join("") : `<span class="si-hint">该锁定区间暂无额外明细</span>`}
         </div>
@@ -1327,7 +1178,7 @@
     if (hoverInfo) {
       const chips = [];
       scrubberModel.tracks.forEach((tr) => {
-        const hit = tr.items.find((it) => hoverInfo.ms >= it.s && hoverInfo.ms <= it.e);
+        const hit = tr.items.find((it) => hoverInfo.ms >= it.s && hoverInfo.ms < it.e);
         if (hit) {
           chips.push(`<span class="si-chip"><i class="lg-dot ${hit.cls}"></i><b>${esc(tr.label)}</b>${esc(hit.text)}</span>`);
         }
@@ -1342,14 +1193,14 @@
         }
       }
       if (nearestHr != null) {
-        chips.push(`<span class="si-chip"><b>实时心率</b>${nearestHr} bpm</span>`);
+        chips.push(`<span class="si-chip"><b>附近心率</b>${nearestHr} bpm</span>`);
       }
       box.innerHTML = `
         <div class="si-main">
           <span class="si-badge">${fmtHm(hoverInfo.ms)} 时刻预览</span>
-          ${chips.length ? chips.join("") : `<span class="si-hint">该时刻无活跃记录切片</span>`}
+          ${chips.length ? chips.join("") : `<span class="si-hint">${hoverInfo.ms > Date.now() ? "尚未到来" : "此时暂无记录"}</span>`}
         </div>
-        <span class="si-hint">点击任意色块或下方时段卡可锁定区间明细</span>
+
       `;
       return;
     }
@@ -1361,7 +1212,7 @@
         <span class="si-badge">${esc(scrubberModel.scopeLabel)} 汇总</span>
         ${scopeChips.length ? scopeChips.join("") : `<span class="si-hint">当前所选时段暂无采集记录</span>`}
       </div>
-      <span class="si-hint">点击色块或下方故事卡可锁定区间</span>
+
     `;
   }
 
@@ -1374,9 +1225,6 @@
     document.querySelectorAll("#scrubberTracks .t-block").forEach((el) => {
       el.classList.toggle("is-locked", el.dataset.lockId === nextLock.id);
     });
-    document.querySelectorAll("#scrubberChapters .story-chapter-card").forEach((el) => {
-      el.classList.toggle("is-locked", el.dataset.lockId === nextLock.id);
-    });
     syncScrubberLockBand();
     renderScrubberInspector();
   }
@@ -1384,7 +1232,6 @@
   function clearTimelineLock() {
     state.tlLock = null;
     document.querySelectorAll("#scrubberTracks .t-block.is-locked").forEach((el) => el.classList.remove("is-locked"));
-    document.querySelectorAll("#scrubberChapters .story-chapter-card.is-locked").forEach((el) => el.classList.remove("is-locked"));
     syncScrubberLockBand();
     renderScrubberInspector();
   }
@@ -1424,26 +1271,53 @@
   }
 
   function renderScrubberTimeline() {
-    const d0 = new Date(state.date + "T00:00:00").getTime();
-    const [hStart, hEnd] = state.tlRange;
-    const wStart = d0 + hStart * 3600000;
-    const wEnd = d0 + hEnd * 3600000;
-    const wSpan = Math.max(3600000, wEnd - wStart);
-    const isFullDay = hStart === 0 && hEnd === 24;
-    const activeScopeBtn = document.querySelector("#tlScopeTabs .seg-btn.is-on");
-    const scopeLabel = activeScopeBtn ? activeScopeBtn.textContent.trim() : `${String(hStart).padStart(2, "0")}:00–${String(hEnd).padStart(2, "0")}:00`;
-
     const rd = state.remoteDay || {};
-    const hs = rd.health_summary || {};
+    const {start_ms: d0, end_ms: dEnd} = KnowMeData.zonedDayBounds(state.date, rd.tz);
+    const [hStart, hEnd] = state.tlRange;
+    const atHour = h => d0 + Math.round(h * (dEnd - d0) / 24);
+    const wStart = atHour(hStart), wEnd = atHour(hEnd);
+    const wSpan = wEnd - wStart;
+    const isFullDay = hStart === 0 && hEnd === 24;
+    const hrSeries = rd.health_summary?.hr_series || [];
     const pcTl = getMergedPcTimeline();
     const phoneTl = (rd.screen_usage && rd.screen_usage.phone_timeline) || [];
     const mergedSpatial = mergeSpatialForTimeline(rd.spatial_segments || []);
     const sleeps = cleanSleepRecords(rd.sleep || []);
     const workouts = rd.workouts || [];
 
-    const clusterGapMs = wSpan >= 16 * 3600000 ? 6 * 60000 : 150000;
-    const pcClusters = clusterUsageForTimeline(pcTl, clusterGapMs, "pc");
-    const phoneClusters = clusterUsageForTimeline(phoneTl, clusterGapMs, "phone");
+    const model = { dStart:d0, dEnd, wStart, wEnd, wSpan, sleeps, mergedSpatial, pcTl, phoneTl, workouts, hrSeries };
+    document.getElementById("reviewTitle").textContent = state.date === todayStr() ? "今日回顾" : `${state.date} 回顾`;
+    if (trackPanel.hidden) {
+      drawStory(model);
+      return;
+    }
+    const clock = ms => ms === dEnd ? "24:00" : fmtHm(ms);
+    const windowLabel = `${clock(wStart)}–${clock(wEnd)}`;
+    let scopeLabel = windowLabel;
+    document.querySelectorAll("#tlScopeTabs .seg-btn").forEach(btn => {
+      const selected = btn.dataset.range === state.tlRange.join(",");
+      btn.classList.toggle("is-on", selected);
+      btn.setAttribute("aria-pressed", String(selected));
+      if (selected) scopeLabel = btn.textContent.trim();
+    });
+    document.getElementById("tlWindow").textContent = windowLabel;
+    document.getElementById("tlEarlier").disabled = hStart === 0;
+    document.getElementById("tlLater").disabled = hEnd === 24;
+    document.getElementById("tlMore").disabled = Math.round((hEnd-hStart)*60) <= 15;
+    document.getElementById("tlLess").disabled = isFullDay;
+    const now = Date.now();
+    const pcClusters = clusterUsageForTimeline(pcTl, wSpan >= 16*3600000 ? 360000 : 150000);
+    const phoneClusters = KnowMeData.phoneBins(phoneTl, wStart, Math.min(now,wEnd), friendlyAppLabel)
+      .map(({s,e,activeMs,topApps}) => {
+        const duration = fmtDurMs(activeMs);
+        const names = sortFeaturedApps(topApps,true).slice(0,2).map(([n])=>n).join("、");
+        return {
+          s,e,id:`phone-${s}`,cls:"c-phone",screenDev:"phone",
+          intensity: 0.22 + 0.78 * activeMs/(e-s),
+          title:`手机使用 · ${duration}`, text:`${clock(s)}–${clock(e)} · ${names} · ${duration}`,
+          inlineFull:`${names} · ${duration}`,inlineShort:duration,inlineTiny:duration
+        };
+      });
 
     // Compute dynamic per-track summaries for the active [wStart, wEnd] window
     const slSum = summarizeSleepInWindow(sleeps, wStart, wEnd);
@@ -1451,12 +1325,9 @@
     const pcSum = summarizeUsageInWindow(pcTl, wStart, wEnd, false);
     const phSum = summarizeUsageInWindow(phoneTl, wStart, wEnd, true);
 
-    const effectivePcWindowMs = isFullDay
-      ? Math.max(pcSum.totalMs, (state.pcDay && state.pcDay.total_ms) || 0, (rd.totals && rd.totals.pc_active_ms) || 0)
-      : pcSum.totalMs;
-    const effectivePhoneWindowMs = isFullDay
-      ? Math.max(phSum.totalMs, (rd.totals && rd.totals.phone_active_ms) || 0)
-      : phSum.totalMs;
+    const effectivePcWindowMs = isFullDay && !pcTl.length
+      ? Math.max(state.pcDay?.total_ms || 0, rd.totals?.pc_active_ms || 0) : pcSum.totalMs;
+    const effectivePhoneWindowMs = isFullDay && !phoneTl.length ? rd.totals?.phone_active_ms || 0 : phSum.totalMs;
 
     const sleepSummary = slSum.totalMs >= 60000
       ? {
@@ -1464,14 +1335,14 @@
           sub: `${fmtHm(slSum.firstBed)}–${fmtHm(slSum.lastWake)}`,
           muted: false,
         }
-      : { val: "无睡眠", sub: isFullDay ? "当日无睡眠记录" : "该时段清醒", muted: true };
+      : { val: "无睡眠", sub: isFullDay ? "当日无睡眠记录" : "这段时间暂无记录", muted: true };
 
     let spatialSummary;
     if (spSum.places.length || spSum.tripDistM >= 100) {
       const topP = spSum.places[0];
-      if (spSum.places.length >= 2 || spSum.tripDistM >= 250) {
+      if (!topP || spSum.places.length >= 2 || spSum.tripDistM >= 250) {
         spatialSummary = {
-          val: `${spSum.places.length || 1} 处停留 · ${(spSum.tripDistM / 1000).toFixed(1)} km`,
+          val: `${spSum.places.length} 处停留 · ${(spSum.tripDistM / 1000).toFixed(1)} km`,
           sub: topP ? `主停留 ${topP[0]}` : `移动 ${spSum.tripCount} 段`,
           muted: false,
         };
@@ -1493,7 +1364,7 @@
           sub: pcTopApp ? `主力 ${pcTopApp[0]}` : "本机实测活跃",
           muted: false,
         }
-      : { val: "0m", sub: "无电脑专注", muted: true };
+      : { val: "0m", sub: "暂无电脑记录", muted: true };
 
     const phTopApp = phSum.topShort[0];
     const phoneSummary = effectivePhoneWindowMs >= 1000
@@ -1506,7 +1377,7 @@
 
     const winWorkouts = workouts.filter((w) => overlapSpanMs(w.start_ms, w.end_ms, wStart, wEnd) > 0);
     let sportSummary;
-    let sportEmptyHint = "";
+
     if (winWorkouts.length) {
       const wMs = winWorkouts.reduce((a, w) => a + overlapSpanMs(w.start_ms, w.end_ms, wStart, wEnd), 0);
       const wKcal = winWorkouts.reduce((a, w) => a + (Number(w.calories_kcal) || 0), 0);
@@ -1515,20 +1386,6 @@
         sub: `${winWorkouts[0].sport_name} · ${Math.round(wKcal)} kcal`,
         muted: false,
       };
-    } else if (hs.steps != null && hs.steps > 0) {
-      sportSummary = {
-        val: `${hs.steps.toLocaleString()} 步`,
-        sub: hs.active_kcal != null ? `日常消耗 ${Math.round(hs.active_kcal)} kcal` : "今日无专项运动",
-        muted: false,
-      };
-      sportEmptyHint = `日常步数 ${hs.steps.toLocaleString()} 步${hs.active_kcal != null ? ` · 活动消耗 ${Math.round(hs.active_kcal)} kcal` : ""}（无专项运动切片）`;
-    } else {
-      sportSummary = {
-        val: "无专项运动",
-        sub: hs.hr_latest || hs.hr_avg ? `静息/当前心率 ${hs.hr_latest ?? hs.hr_avg} bpm` : "无运动切片",
-        muted: true,
-      };
-      sportEmptyHint = "当日暂无专项运动记录";
     }
 
     const tracks = [
@@ -1583,7 +1440,7 @@
       },
       {
         key: "pc",
-        label: "电脑专注",
+        label: "电脑使用",
         jump: "screen",
         summary: pcSummary,
         emptyHint: "",
@@ -1602,7 +1459,7 @@
         label: "运动锻炼",
         jump: "health",
         summary: sportSummary,
-        emptyHint: sportEmptyHint,
+        emptyHint: "",
         items: workouts.map((w, idx) => {
           const kcal = `${Math.round(w.calories_kcal || 0)} kcal`;
           const sName = w.sport_name || "运动";
@@ -1619,28 +1476,10 @@
           };
         }),
       },
-    ];
+    ].filter(tr => tr.key !== "sport" || winWorkouts.length);
 
-    const hrSeries = (rd.health_summary && rd.health_summary.hr_series) || [];
-    const stressSeries = (rd.health_summary && rd.health_summary.stress_series) || [];
-    const chapters = buildStoryChapters(d0, sleeps, mergedSpatial, pcTl, phoneTl, workouts, hrSeries);
-
-    scrubberModel = {
-      dStart: d0,
-      wStart,
-      wEnd,
-      wSpan,
-      tracks,
-      sleeps,
-      mergedSpatial,
-      pcTl,
-      phoneTl,
-      workouts,
-      hrSeries,
-      stressSeries,
-      scopeLabel,
-      chapters,
-    };
+    scrubberModel = { ...model, tracks, scopeLabel };
+    if (state.tlLock && (state.tlLock.e <= wStart || state.tlLock.s >= wEnd)) state.tlLock = null;
 
     const pct = (ms) => ((ms - wStart) / wSpan) * 100;
 
@@ -1650,7 +1489,7 @@
         .map((it) => {
           const l = Math.max(0, pct(it.s));
           const r = Math.min(100, pct(it.e));
-          const w = Math.max(0.45, r - l);
+          const w = r - l;
           let lbl = "";
           if (w >= 18 && it.inlineFull) lbl = it.inlineFull;
           else if (w >= 11.5 && it.inlineShort) lbl = it.inlineShort;
@@ -1660,18 +1499,20 @@
               : (it.inlineTiny || it.durLabel || "");
           }
           const isLocked = state.tlLock && state.tlLock.id === it.id;
-          return `<div class="t-block ${it.cls}${isLocked ? " is-locked" : ""}" data-lock-id="${esc(it.id)}" data-track="${tr.key}" data-jump="${tr.jump}" style="left:${l.toFixed(2)}%;width:${w.toFixed(2)}%">${lbl ? `<span class="t-block-lbl">${esc(lbl)}</span>` : ""}${it.extraHtml || ""}</div>`;
+          const caption = `${clock(Math.max(d0,it.s))}–${clock(Math.min(dEnd,it.e))} ${it.title}`;
+          const heat = it.intensity ? `;--heat:${it.intensity}` : "";
+          return `<button type="button" class="t-block ${it.cls}${isLocked ? " is-locked" : ""}" aria-label="${esc(caption)}" data-lock-id="${esc(it.id)}" data-track="${tr.key}" data-jump="${tr.jump}" style="left:${l}%;width:${w}%${heat}">${lbl ? `<span class="t-block-lbl">${esc(lbl)}</span>` : ""}${it.extraHtml || ""}</button>`;
         })
         .join("");
 
-      const emptyHtml = !visibleItems.length && tr.emptyHint
-        ? `<span class="t-lane-hint">${esc(tr.emptyHint)}</span>`
-        : "";
+      const elapsed = Math.min(100, Math.max(0, pct(now)));
+      const future = elapsed < 100 ? `<i class="review-future" style="left:${elapsed}%"></i>` : "";
+      const emptyHtml = visibleItems.length ? "" : `<span class="t-lane-hint">${elapsed ? tr.emptyHint || "暂无记录" : "尚未到来"}</span>`;
       const sum = tr.summary;
       return `
         <div class="t-row">
           <div class="t-label">${tr.label}</div>
-          <div class="t-lane">${emptyHtml}${blocks}</div>
+          <div class="t-lane">${future}${emptyHtml}${blocks}</div>
           <div class="t-summary" title="${esc(`${sum.val} · ${sum.sub}`)}">
             <span class="t-sum-val${sum.muted ? " is-muted" : ""}">${esc(sum.val)}</span>
             <span class="t-sum-sub">${esc(sum.sub)}</span>
@@ -1679,26 +1520,11 @@
         </div>`;
     }).join("");
 
-    // Render precision vernier ticks + axis labels
-    const axisEl = document.getElementById("scrubberAxis");
-    const vernierEl = document.getElementById("scrubberVernier");
-    if (vernierEl) {
-      const spanHrs = hEnd - hStart;
-      const vTicks = [];
-      const subSteps = spanHrs * 2;
-      for (let i = 0; i <= subSteps; i++) {
-        vTicks.push(`<i class="${i % 2 === 0 ? "is-hr" : ""}"></i>`);
-      }
-      vernierEl.innerHTML = vTicks.join("");
-    }
-    if (axisEl) {
-      const ticks = [];
-      const step = (hEnd - hStart) <= 8 ? 1 : 4;
-      for (let h = hStart; h <= hEnd; h += step) {
-        ticks.push(`<span>${String(h).padStart(2, "0")}:00</span>`);
-      }
-      axisEl.innerHTML = ticks.join("");
-    }
+    const count = isFullDay || hEnd-hStart === 6 ? 6 : 4;
+    const ticks = Array.from({length:count+1}, (_,i) => `<span>${clock(wStart + Math.round(wSpan*i/count))}</span>`);
+    document.getElementById("scrubberAxis").innerHTML = ticks.join("");
+    document.getElementById("scrubberVernier").innerHTML = Array.from({length:count*4+1},
+      (_,i)=>`<i class="${i%4===0 ? "is-hr" : ""}"></i>`).join("");
 
     // Bind click-to-lock on colored track blocks (double-click jumps straight to deep view)
     const itemById = new Map();
@@ -1712,8 +1538,8 @@
         if (!hit) return;
         applyTimelineLock({
           id: hit.item.id,
-          s: hit.item.s,
-          e: hit.item.e,
+          s: Math.max(d0,hit.item.s),
+          e: Math.min(dEnd,hit.item.e),
           title: hit.item.title || hit.track.label,
           jumpTab: hit.track.jump,
           screenDev: hit.item.screenDev || null,
@@ -1729,51 +1555,24 @@
       });
     });
 
-    // Render chronological Storyline Chapter Cards below inspector
-    const chapBox = document.getElementById("scrubberChapters");
-    if (chapBox) {
-      if (!chapters.length) {
-        chapBox.innerHTML = "";
-        chapBox.hidden = true;
-      } else {
-        chapBox.hidden = false;
-        chapBox.innerHTML = chapters
-          .map((ch) => {
-            const isLocked = state.tlLock && state.tlLock.id === ch.id;
-            return `
-              <button type="button" class="story-chapter-card${isLocked ? " is-locked" : ""}" data-lock-id="${esc(ch.id)}">
-                <div class="sc-head">
-                  <span class="sc-time">${fmtHm(ch.s)}–${fmtHm(ch.e)}</span>
-                  <span class="sc-badge">${esc(ch.badge)}</span>
-                </div>
-                <div class="sc-title"><i class="lg-dot ${ch.dotCls}"></i><span>${esc(ch.title)}</span></div>
-                <div class="sc-line" title="${esc(ch.line1)}">${esc(ch.line1)}</div>
-                <div class="sc-line" title="${esc(ch.line2)}">${esc(ch.line2)}</div>
-              </button>`;
-          })
-          .join("");
-
-        const chapById = new Map(chapters.map((c) => [c.id, c]));
-        chapBox.querySelectorAll(".story-chapter-card").forEach((card) => {
-          card.addEventListener("click", () => {
-            const ch = chapById.get(card.dataset.lockId);
-            if (!ch) return;
-            applyTimelineLock({
-              id: ch.id,
-              s: ch.s,
-              e: ch.e,
-              title: ch.title,
-              jumpTab: ch.jumpTab,
-              screenDev: ch.screenDev || null,
-            });
-          });
-        });
-      }
-    }
-
-    requestAnimationFrame(syncScrubberLockBand);
+    requestAnimationFrame(() => syncScrubberLockBand());
     renderScrubberInspector();
   }
+
+  function moveTimeline(factor, ratio=0.5, shift=0) {
+    const [start,end] = state.tlRange;
+    const center = start + ratio*(end-start);
+    const [left,right] = KnowMeReview.viewport(start,end,factor,center);
+    const span = right-left;
+    const next = Math.max(0,Math.min(1440-Math.round(span*60),Math.round((left+span*shift)*60)));
+    state.tlRange = [next/60,(next+Math.round(span*60))/60];
+    renderScrubberTimeline();
+  }
+
+  document.getElementById("tlEarlier").onclick = () => moveTimeline(1,0.5,-0.5);
+  document.getElementById("tlLater").onclick = () => moveTimeline(1,0.5,0.5);
+  document.getElementById("tlLess").onclick = () => moveTimeline(2);
+  document.getElementById("tlMore").onclick = () => moveTimeline(0.5);
 
   (function bindScrubberLaser() {
     const stage = document.getElementById("scrubberStage");
@@ -1782,7 +1581,60 @@
     const laserSp = window.DawnUI ? new window.DawnUI.Spring(80, 0.14, 0.88) : null;
     let activeHover = false;
 
+    let drag = null;
+    let suppressClick = false;
+    const xRatio = clientX => {
+      const { leftOffset, laneW, stageRect } = getScrubberLaneMetrics();
+      return Math.max(0,Math.min(1,(clientX-stageRect.left-leftOffset)/laneW));
+    };
+    const toTime = x => scrubberModel.wStart + Math.round(xRatio(x)*scrubberModel.wSpan);
+    stage.addEventListener("wheel", e => {
+      if (drag || !e.deltaY || !e.target.closest(".t-lane") || e.ctrlKey) return;
+      e.preventDefault();
+      moveTimeline(e.deltaY<0 ? 0.5 : 2, xRatio(e.clientX));
+    }, {passive:false});
+    stage.addEventListener("pointerdown", e => {
+      suppressClick = false;
+      if (!e.isPrimary || e.button !== 0 || !e.target.closest(".t-lane")) return;
+      drag = { id:e.pointerId, x:e.clientX, start:toTime(e.clientX), moved:false };
+    });
+    stage.addEventListener("pointermove", e => {
+      if (e.pointerId !== drag?.id || !e.buttons) return;
+      if (!drag.moved && Math.abs(e.clientX-drag.x)<5) return;
+      if (!drag.moved) stage.setPointerCapture(drag.id);
+      drag.moved = true;
+      const end = toTime(e.clientX);
+      const s = Math.min(drag.start,end), eTime = Math.max(drag.start,end);
+      syncScrubberLockBand({s,e:eTime});
+    });
+    stage.addEventListener("pointerup", e => {
+      if (drag?.id !== e.pointerId) return;
+      const {start, moved} = drag;
+      drag = null;
+      if (!moved) return;
+      suppressClick = true;
+      const end = toTime(e.clientX);
+      const s = Math.min(start,end), finish = Math.max(start,end);
+      if (s < finish) applyTimelineLock({s,e:finish,id:`range-${s}-${finish}`,title:`选中 ${fmtDurMs(finish-s)}`});
+      else syncScrubberLockBand();
+    });
+    function cancelDrag() {
+      if (!drag) return;
+      drag = null;
+      syncScrubberLockBand();
+    }
+    stage.addEventListener("pointercancel", cancelDrag);
+    stage.addEventListener("pointerleave", () => { if (!drag?.moved) cancelDrag(); });
+    window.addEventListener("blur", cancelDrag);
+    stage.addEventListener("click", e => {
+      if (suppressClick && e.detail) {
+        suppressClick = false;
+        e.stopImmediatePropagation();
+      }
+    }, true);
+
     stage.addEventListener("mousemove", (e) => {
+      if (drag?.moved) return;
       const { leftOffset, laneW, stageRect } = getScrubberLaneMetrics();
       const relX = e.clientX - stageRect.left - leftOffset;
       if (relX < 0 || relX > laneW || laneW <= 10) {
@@ -1850,31 +1702,34 @@
     const d0 = new Date(state.date + "T00:00:00").getTime();
     const buckets = Array.from({ length: 24 }, (_, h) => ({
       hour: h,
-      pcMs: 0,
-      phoneMs: 0,
+      pc: [],
+      phone: [],
       places: new Set(),
       events: [],
     }));
 
-    const addSpan = (kind, sMs, eMs, title, durTxt, badgeCls) => {
+    const addSpan = (kind, start, end, title, badgeCls) => {
       if (state.hourlyFilter !== "all" && state.hourlyFilter !== kind) return;
-      const h = Math.max(0, Math.min(23, Math.floor((sMs - d0) / 3600000)));
-      const b = buckets[h];
-      const dur = Math.max(0, eMs - sMs);
-      if (kind === "pc") b.pcMs += dur;
-      if (kind === "phone") b.phoneMs += dur;
-      if (kind === "spatial") b.places.add(title);
-      b.events.push({ sMs, title, durTxt, badgeCls });
+      const limit = Math.min(end, d0 + 86400000, Date.now());
+      for (let sMs = Math.max(start, d0); sMs < limit;) {
+        const h = Math.floor((sMs-d0) / 3600000);
+        const b = buckets[h];
+        const until = Math.min(d0 + (h+1)*3600000, limit);
+        if (kind === "spatial") b.places.add(title);
+        else b[kind].push({start_ms:sMs,end_ms:until});
+        b.events.push({sMs, title, durTxt:fmtDurMs(until-sMs), badgeCls});
+        sMs = until;
+      }
     };
 
     getMergedPcTimeline().forEach((u) => {
       const lbl = u.win_title ? `${u.app_name} — ${u.win_title}` : u.app_name;
-      addSpan("pc", u.start_ms, u.end_ms, lbl, fmtDurMs(u.duration_ms), "tag-pc");
+      addSpan("pc", u.start_ms, u.end_ms, lbl, "tag-pc");
     });
 
     const rd = state.remoteDay || {};
     ((rd.screen_usage && rd.screen_usage.phone_timeline) || []).forEach((u) => {
-      addSpan("phone", u.start_ms, u.end_ms, `手机 · ${u.app_name}`, fmtDurMs(u.duration_ms), "tag-phone");
+      addSpan("phone", u.start_ms, u.end_ms, `手机 · ${u.app_name}`, "tag-phone");
     });
 
     (rd.spatial_segments || []).forEach((seg) => {
@@ -1882,7 +1737,7 @@
       const title = seg.seg_type === "trip"
         ? `出行 (${((seg.distance_m || 0) / 1000).toFixed(2)} km)`
         : (seg.place_name || "停留点");
-      addSpan("spatial", seg.start_ms, seg.end_ms, title, fmtDurSec(seg.duration_s), seg.seg_type === "trip" ? "tag-trip" : "tag-stay");
+      addSpan("spatial", seg.start_ms, seg.end_ms, title, seg.seg_type === "trip" ? "tag-trip" : "tag-stay");
     });
 
     const activeBuckets = buckets.filter((b) => b.events.length > 0).reverse();
@@ -1902,8 +1757,8 @@
       const topSummaries = [...new Set(b.events.map((e) => e.title.split(" — ")[0]))].slice(0, 4).join(" · ");
       const tags = [];
       if (b.places.size) tags.push(`<span class="mini-tag tag-stay">${esc([...b.places][0])}</span>`);
-      if (b.pcMs > 0) tags.push(`<span class="mini-tag tag-pc">电脑 ${fmtDurMs(b.pcMs)}</span>`);
-      if (b.phoneMs > 0) tags.push(`<span class="mini-tag tag-phone">手机 ${fmtDurMs(b.phoneMs)}</span>`);
+      if (b.pc.length) tags.push(`<span class="mini-tag tag-pc">电脑 ${fmtDurMs(KnowMeData.intervalUnionMs(b.pc))}</span>`);
+      if (b.phone.length) tags.push(`<span class="mini-tag tag-phone">手机 ${fmtDurMs(KnowMeData.intervalUnionMs(b.phone))}</span>`);
 
       const details = b.events.slice(0, 18).map((ev) => `
         <div class="hour-detail-row">
@@ -1991,16 +1846,34 @@
 
   function renderScreenDeepView() {
     const isWebMode = state.screenDev === "web";
-    const hrs = isWebMode
-      ? ((state.pcDay && state.pcDay.web_hourly_mins) ? state.pcDay.web_hourly_mins : new Array(24).fill(0))
-      : ((state.pcDay && state.pcDay.hourly_mins) ? state.pcDay.hourly_mins : new Array(24).fill(0));
+    const isPhone = state.screenDev === "phone";
+    const isCombined = state.screenDev === "both";
+    const remote = state.remoteDay;
+    const phone = remote?.screen_usage?.phone_timeline || [];
+    const {start_ms: start, end_ms: end} = KnowMeData.zonedDayBounds(state.date,remote?.tz);
+    const rows = isCombined ? [...getMergedPcTimeline(),...phone] : phone;
+    const duration = KnowMeData.intervalUnionMs(rows,start,end);
+    const hrs = isPhone || isCombined
+      ? Array.from({length:24}, (_, h) => {
+          const left = start + h*3600000;
+          return Math.round(KnowMeData.intervalUnionMs(rows,left,Math.min(end,left+3600000))/6000)/10;
+        })
+      : (isWebMode ? state.pcDay?.web_hourly_mins : state.pcDay?.hourly_mins) || new Array(24).fill(0);
+    document.querySelectorAll("#screenDeviceTabs .seg-btn").forEach(btn => {
+      btn.classList.toggle("is-on", btn.dataset.sdev === state.screenDev);
+    });
     const chartWrap = document.getElementById("hourlyRhythmChart");
     const W = 900, H = 128, padB = 22;
     const colW = W / 24;
 
     const noteEl = document.getElementById("screenSummaryNote");
     if (noteEl) {
-      if (isWebMode) {
+      if (isPhone) {
+        noteEl.textContent = !remote ? "手机记录尚未同步，暂时无法显示分时数据"
+          : `手机已同步 ${fmtDurMs(duration)} · 按前台应用使用时间统计，最新记录可能还在上传`;
+      } else if (isCombined) {
+        noteEl.textContent = `双端屏幕使用 ${fmtDurMs(duration)} · 同时使用手机和电脑只计一次${remote ? "" : " · 手机暂未同步"}`;
+      } else if (isWebMode) {
         const webTot = (state.pcDay && state.pcDay.web_total_ms) || 0;
         const siteCnt = ((state.pcDay && state.pcDay.websites) || []).length;
         noteEl.textContent = `今日网页浏览累计 ${fmtDurMs(webTot)} · 共识别 ${siteCnt} 个站点（点击任意站点可展开具体网页明细）`;
@@ -2121,8 +1994,14 @@
     }
 
     const pcApps = ((state.pcDay && state.pcDay.apps) || []).map((a) => ({ ...a, dev: "pc" }));
-    const phoneApps = ((state.remoteDay && state.remoteDay.screen_usage && state.remoteDay.screen_usage.phone_top_apps) || [])
-      .map((a) => ({ exe: a.app_id, app_name: a.app_name, duration_ms: a.duration_ms, sessions_count: 0, titles: [], dev: "phone" }));
+    const byId = new Map(phone.map(item => [item.app_id, item]));
+    const phoneApps = phone.length
+      ? KnowMeData.summarizeUsage(phone,start,end,row => row.app_id || row.app_name).topApps.map(([id,ms]) => ({
+          exe:id, app_name:byId.get(id)?.app_name || id, duration_ms:ms, sessions_count:0, titles:[], dev:"phone"
+        }))
+      : (remote?.screen_usage?.phone_top_apps || []).map(a => ({
+          exe:a.app_id, app_name:a.app_name, duration_ms:a.duration_ms, sessions_count:0, titles:[], dev:"phone"
+        }));
 
     let list = pcApps;
     if (state.screenDev === "phone") list = phoneApps;
@@ -3248,7 +3127,7 @@
   function buildCommandItems(query) {
     const q = (query || "").trim().toLowerCase();
     const base = [
-      { title: "前往：今日全景 (一天的形状)", sub: "页面跳转", run: () => switchTab("overview") },
+      { title: "前往：今日全景 (生活回顾)", sub: "页面跳转", run: () => switchTab("overview") },
       { title: "前往：屏幕深潜 (软件与窗口级时长拆解)", sub: "页面跳转", run: () => switchTab("screen") },
       {
         title: "前往：浏览器网页与站点时长排行榜",

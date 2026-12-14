@@ -23,6 +23,7 @@ val keystoreProps = Properties().apply {
 }
 
 android {
+    sourceSets.getByName("main").java.srcDir("../usageShared")
     namespace = "com.rexy.knowme"
     compileSdk = 35
 
@@ -30,16 +31,15 @@ android {
         applicationId = "com.rexy.knowme"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 6
+        versionName = "1.5.0"
 
         val amapKey = localProps.getProperty("AMAP_ANDROID_KEY", "")
         val defaultUrl = localProps.getProperty("DEFAULT_SERVER_URL", "")
-        val defaultToken = localProps.getProperty("DEFAULT_WRITE_TOKEN", "")
 
         manifestPlaceholders["AMAP_KEY"] = amapKey
+        buildConfigField("boolean", "AMAP_CONFIGURED", amapKey.isNotBlank().toString())
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultUrl\"")
-        buildConfigField("String", "DEFAULT_WRITE_TOKEN", "\"$defaultToken\"")
     }
 
     signingConfigs {
@@ -75,6 +75,8 @@ android {
         buildConfig = true
     }
 
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -85,8 +87,11 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.amap.api:location:6.5.1")
+    // The combined SDK includes the existing 6.5.1 location client.
+    implementation("com.amap.api:3dmap-location-search:10.1.700_loc6.5.1_sea9.7.4")
 }

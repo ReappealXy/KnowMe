@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot  = (Resolve-Path "$PSScriptRoot\..\..").Path
 $WinDir    = "$RepoRoot\clients\windows"
 $OutDir    = "$RepoRoot\releases\windows"
-$BuildRoot = "$env:TEMP\knowme_v212_build"
+$BuildRoot = "$env:TEMP\knowme_v214_build"
 $DistRoot  = "$BuildRoot\pyi_dist"
 $WorkRoot  = "$BuildRoot\pyi_work"
 
@@ -27,7 +27,7 @@ python -c "import pycaw, psutil, win32gui, winrt.windows.media.control"
 if ($LASTEXITCODE -ne 0) {
     throw "Install media dependencies with python -m pip install -r clients/windows/requirements-media.txt"
 }
-Write-Host "[1/2] Building KnowMe v2.1.2 via PyInstaller..." -ForegroundColor Cyan
+Write-Host "[1/2] Building KnowMe v2.1.4 via PyInstaller..." -ForegroundColor Cyan
 python -m PyInstaller --noconfirm --noconsole --onedir --clean `
     --paths "$WinDir" `
     --icon "$WinDir\assets\app_icon.ico" `
@@ -78,6 +78,6 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }
 
-$SetupFile = "$OutDir\KnowMe-Setup-v2.1.2-x64.exe"
+$SetupFile = "$OutDir\KnowMe-Setup-v2.1.4-x64.exe"
 $SizeMB = [math]::Round((Get-Item $SetupFile).Length / 1MB, 2)
 Write-Host "Successfully built installer: $SetupFile ($SizeMB MB)" -ForegroundColor Green

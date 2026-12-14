@@ -8,227 +8,220 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Process
 import com.rexy.knowme.Prefs
+import com.rexy.knowme.collector.UsageTimeline.Gap
+import com.rexy.knowme.collector.UsageTimeline.Kind
 import com.rexy.knowme.data.QueueDb
 import org.json.JSONObject
-import java.util.Calendar
+import java.time.Instant
+import java.time.ZoneId
 
 object UsageEventsTracker {
-    // v2 cursor forces a one-time 24h backfill upon upgrading from v1.0.0 so today's full sessions are recovered
+    // Reuse the existing cursor. A v2 cursor at an unfinished session's start is the first unsent ms.
     private const val CURSOR_KEY = "android_usage_cursor_v2_ms"
-    private const val MAX_SINGLE_SESSION_MS = 8 * 3600_000L
-    private const val INTRA_APP_GRACE_MS = 2_000L
-
-    // Secondary rear display (Xiaomi 17 Pro 背屏) & transient system UI overlays that must NEVER preempt main screen app
-    private val OVERLAY_IGNORED_PKGS = setOf(
-        "com.xiaomi.subscreencenter",
-        "com.android.systemui",
-        "miui.systemui.plugin",
-        "com.miui.aod",
-        "com.miui.notification",
-        "com.miui.rom",
-        "com.lbe.security.miui",
-        "com.miui.securityadd",
-        "com.android.incallui"
-    )
-
-    private val KNOWN_LAUNCHERS = setOf(
-        "com.miui.home",
-        "com.android.launcher",
-        "com.android.launcher3",
-        "com.mi.android.globallauncher"
-    )
+    private const val DAY_MS = 24 * 3_600_000L
+    private const val GAP_KEY = "usage_exclusions"
+    private val gapLock = Any()
 
     data class SessionSpan(val pkg: String, val appName: String, val startMs: Long, val endMs: Long)
+    data class TodayUsage(val totalMs: Long, val apps: List<Pair<String, Long>>, val hourlyMs: List<Long>)
+    data class Comparison(
+        val knowMe: TodayUsage?,
+        val systemApps: List<Pair<String, Long>>?,
+        val unlockedMs: Long?,
+        val systemStartMs: Long?,
+        val supplementMs: Long = 0L
+    )
 
     fun isGranted(ctx: Context): Boolean {
         val ops = ctx.getSystemService(AppOpsManager::class.java) ?: return false
-        @Suppress("DEPRECATION")
-        val mode = ops.checkOpNoThrow(
-            AppOpsManager.OPSTR_GET_USAGE_STATS,
-            Process.myUid(),
-            ctx.packageName
-        )
-        return mode == AppOpsManager.MODE_ALLOWED
+        return try {
+            @Suppress("DEPRECATION")
+            ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName) ==
+                AppOpsManager.MODE_ALLOWED
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
-    /**
-     * Parse UsageEvents accurately tracking (packageName, className) lifecycle transitions
-     * so intra-app Activity switches (e.g. WeChat LauncherUI -> ChattingUI -> delayed LauncherUI.onStop)
-     * and Xiaomi 17 Pro rear sub-screen refreshes never truncate foreground sessions.
-     */
-    private fun extractSessions(
-        ctx: Context,
-        fromMs: Long,
-        toMs: Long,
-        includeOngoingAtEnd: Boolean
-    ): Pair<List<SessionSpan>, Long> {
-        val usm = ctx.getSystemService(UsageStatsManager::class.java) ?: return Pair(emptyList(), toMs)
-        val launcherPkg = resolveLauncherPackage(ctx)
-        val labelCache = HashMap<String, String>()
-        val rawEvents = usm.queryEvents(fromMs, toMs) ?: return Pair(emptyList(), toMs)
-        val ev = UsageEvents.Event()
+    private fun gapPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences("knowme_usage", Context.MODE_PRIVATE)
 
-        var activePkg: String? = null
-        var activeStartMs = 0L
-        var pendingCloseMs = 0L
-        val resumedClasses = HashSet<String>()
-        val out = ArrayList<SessionSpan>()
-
-        fun isLauncher(pkg: String): Boolean = pkg == launcherPkg || pkg in KNOWN_LAUNCHERS
-
-        fun commitClose(endMs: Long) {
-            val pkg = activePkg ?: return
-            val sMs = activeStartMs
-            activePkg = null
-            activeStartMs = 0L
-            pendingCloseMs = 0L
-            resumedClasses.removeAll { it.startsWith("$pkg/") }
-            val dur = endMs - sMs
-            if (dur in 1_000L..MAX_SINGLE_SESSION_MS && !isLauncher(pkg) && pkg !in OVERLAY_IGNORED_PKGS) {
-                val name = labelCache.getOrPut(pkg) { getAppLabel(ctx, pkg) }
-                out.add(SessionSpan(pkg, name, sMs, endMs))
+    // Store boundaries only. The OS retains UsageEvents even while our collector is paused.
+    private fun gaps(ctx: Context): List<Gap> = synchronized(gapLock) {
+        val saved = gapPrefs(ctx).getStringSet(GAP_KEY, null)
+        if (saved != null) {
+            saved.map {
+                Gap(it.substringBefore(':').toLong(), it.substringAfter(':').toLong())
+            }.sortedBy { it.start }
+        } else {
+            // Upgrade: previous builds stored just the end of a fixed 30-minute pause.
+            val until = Prefs.getPausedUntilMs(ctx)
+            when {
+                !Prefs.isTrackingEnabled(ctx) -> listOf(Gap(0L, Long.MAX_VALUE))
+                until > 0 -> listOf(Gap(until - 30 * 60_000L, until))
+                else -> emptyList()
             }
         }
+    }
 
-        while (rawEvents.hasNextEvent()) {
-            rawEvents.getNextEvent(ev)
-            val t = ev.timeStamp
-            val pkg = ev.packageName ?: continue
-            val clsKey = "$pkg/${ev.className ?: "_default_"}"
+    private fun saveGaps(ctx: Context, gaps: List<Gap>) {
+        gapPrefs(ctx).edit().putStringSet(GAP_KEY, gaps.map { "${it.start}:${it.end}" }.toSet()).apply()
+    }
 
-            // Flush expired pending close if time moved beyond grace window
-            if (activePkg != null && pendingCloseMs > 0L && (t - pendingCloseMs) > INTRA_APP_GRACE_MS) {
-                commitClose(pendingCloseMs)
-            }
+    private fun changeGap(ctx: Context, until: Long) = synchronized(gapLock) {
+        val now = System.currentTimeMillis()
+        WindowHistory.close(ctx, now)
+        saveGaps(ctx, UsageTimeline.updateGaps(gaps(ctx), now, until))
+    }
 
-            // Ignore Xiaomi rear sub-screen & transient system overlays completely
-            if (pkg in OVERLAY_IGNORED_PKGS) {
-                continue
-            }
+    fun recordPause(ctx: Context, untilMs: Long) {
+        changeGap(ctx, if (Prefs.isTrackingEnabled(ctx)) untilMs else Long.MAX_VALUE)
+    }
 
-            when (ev.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    if (isLauncher(pkg)) {
-                        // Returning to Home desktop closes whatever app was active
-                        if (activePkg != null) {
-                            commitClose(if (pendingCloseMs > 0L) pendingCloseMs else t)
-                        }
-                        resumedClasses.clear()
-                    } else {
-                        if (activePkg != null && activePkg != pkg) {
-                            commitClose(if (pendingCloseMs > 0L) pendingCloseMs else t)
-                        }
-                        resumedClasses.add(clsKey)
-                        if (activePkg == null) {
-                            activePkg = pkg
-                            activeStartMs = t
-                        }
-                        // Same app resumed another Activity within grace window -> cancel pending close!
-                        pendingCloseMs = 0L
-                    }
+    fun recordTracking(ctx: Context, enabled: Boolean) {
+        changeGap(ctx, if (enabled) Prefs.getPausedUntilMs(ctx) else Long.MAX_VALUE)
+    }
+
+    private fun midnight(ms: Long, zone: ZoneId): Long =
+        Instant.ofEpochMilli(ms).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+
+    private fun readEvents(
+        ctx: Context, fromMs: Long, untilMs: Long, zone: ZoneId
+    ): List<UsageTimeline.Event>? {
+        if (!isGranted(ctx)) return null
+        val usm = ctx.getSystemService(UsageStatsManager::class.java) ?: return null
+        val events = ArrayList<UsageTimeline.Event>()
+        try {
+            // A RESUME may precede both midnight and the last scan. Read enough context
+            // to restore it, but never enqueue any time before the persisted cursor.
+            val lookback = midnight(fromMs, zone) - DAY_MS
+            val raw = usm.queryEvents(lookback, untilMs) ?: return null
+            val ev = UsageEvents.Event()
+            while (raw.hasNextEvent()) {
+                if (!raw.getNextEvent(ev)) return null
+                val kind = when (ev.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED -> Kind.RESUME
+                    UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> Kind.PAUSE
+                    UsageEvents.Event.SCREEN_NON_INTERACTIVE -> Kind.OFF
+                    UsageEvents.Event.SCREEN_INTERACTIVE -> Kind.ON
+                    UsageEvents.Event.KEYGUARD_SHOWN -> Kind.LOCK
+                    UsageEvents.Event.KEYGUARD_HIDDEN -> Kind.UNLOCK
+                    UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> Kind.REBOOT
+                    else -> continue
                 }
-                UsageEvents.Event.ACTIVITY_PAUSED,
-                UsageEvents.Event.ACTIVITY_STOPPED -> {
-                    resumedClasses.remove(clsKey)
-                    if (activePkg == pkg) {
-                        val stillHasResumedActivity = resumedClasses.any { it.startsWith("$pkg/") }
-                        if (!stillHasResumedActivity && pendingCloseMs == 0L) {
-                            pendingCloseMs = t
-                        }
-                    }
-                }
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
-                UsageEvents.Event.KEYGUARD_SHOWN,
-                UsageEvents.Event.DEVICE_SHUTDOWN -> {
-                    if (activePkg != null) {
-                        commitClose(if (pendingCloseMs > 0L) pendingCloseMs else t)
-                    }
-                    resumedClasses.clear()
-                }
+                events.add(UsageTimeline.Event(ev.timeStamp, kind, ev.packageName, ev.className))
             }
+        } catch (_: RuntimeException) {
+            // Revoked access, user still locked, or system service unavailable. Don't advance the cursor.
+            return null
         }
+        return events
+    }
 
-        // Handle end-of-window state
-        var nextCursor = toMs
-        if (activePkg != null) {
-            if (pendingCloseMs > 0L && (toMs - pendingCloseMs) > INTRA_APP_GRACE_MS) {
-                commitClose(pendingCloseMs)
-            } else if (includeOngoingAtEnd) {
-                commitClose(toMs)
-            } else if (activeStartMs > fromMs) {
-                // Keep cursor at open session's start so ongoing foreground session completes cleanly next tick
-                nextCursor = activeStartMs
-            }
-        }
+    private fun combined(ctx: Context, events: List<UsageTimeline.Event>, from: Long, until: Long,
+                         incremental: Boolean = false): UsageTimeline.Scan {
+        val excluded = gaps(ctx)
+        val base = UsageTimeline.scan(events, from, until, excluded, resolveLauncherPackage(ctx))
+        val end = if (incremental) base.cursor else until
+        val extra = WindowHistory.read(ctx, from, end)
+        return UsageSupplement.merge(base, extra, from, end, excluded)
+    }
 
-        return Pair(out, nextCursor)
+    private fun query(ctx: Context, fromMs: Long, untilMs: Long, zone: ZoneId,
+                      incremental: Boolean = false): UsageTimeline.Scan? {
+        val events = readEvents(ctx, fromMs, untilMs, zone) ?: return null
+        return combined(ctx, events, fromMs, untilMs, incremental)
     }
 
     @Synchronized
     fun collectIncremental(ctx: Context): Int {
-        if (!isGranted(ctx) || Prefs.isCurrentlyPaused(ctx)) return 0
-
-        val nowMs = System.currentTimeMillis()
+        if (!Prefs.isTrackingEnabled(ctx) || Prefs.isCurrentlyPaused(ctx) || !isGranted(ctx)) return 0
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
         val qdb = QueueDb.get(ctx)
-        val savedCursor = qdb.getCursor(CURSOR_KEY, 0L)
-        val fromMs = if (savedCursor > 0L) maxOf(0L, savedCursor - 5_000L) else (nowMs - 24 * 3600_000L)
-        if (nowMs <= fromMs + 1_000L) return 0
-
-        val (sessions, nextCursor) = extractSessions(ctx, fromMs, nowMs, includeOngoingAtEnd = false)
-        val toInsert = ArrayList<Triple<String, Long, JSONObject>>(sessions.size)
-        val eventIds = ArrayList<String>(sessions.size)
-
-        for (s in sessions) {
+        val saved = qdb.getCursor(CURSOR_KEY)
+        val from = if (saved > 0) saved else minOf(now - DAY_MS, midnight(now, zone))
+        if (from >= now) return 0
+        val scan = query(ctx, from, now, zone, incremental = true) ?: return 0
+        val labels = mutableMapOf<String, String>()
+        val events = scan.spans.map { s ->
+            val name = labels.getOrPut(s.pkg) { getAppLabel(ctx, s.pkg) }
             val payload = JSONObject().apply {
                 put("package", s.pkg)
-                if (s.appName.isNotEmpty()) put("app_name", s.appName)
-                put("start_ms", s.startMs)
-                put("end_ms", s.endMs)
+                if (name.isNotEmpty()) put("app_name", name)
+                put("start_ms", s.start)
+                put("end_ms", s.end)
             }
-            toInsert.add(Triple("phone.usage", s.startMs, payload))
-            eventIds.add("usage2-${s.pkg}-${s.startMs}-${s.endMs}")
+            Triple("phone.usage", s.start, payload)
         }
-
-        return qdb.enqueueEventsWithCursor(toInsert, eventIds, CURSOR_KEY, nextCursor)
+        val added = qdb.enqueueEventsWithCursor(events, scan.spans.map { it.eventId() }, CURSOR_KEY, scan.cursor)
+        qdb.pruneWindows(minOf(scan.cursor, midnight(now, zone)))
+        // Keep today's exclusions for local totals, plus anything not committed to the queue yet.
+        synchronized(gapLock) {
+            val all = gaps(ctx)
+            val retained = all.filter { it.end > minOf(scan.cursor, midnight(now, zone)) }
+            if (all.size != retained.size) saveGaps(ctx, retained)
+        }
+        return added
     }
 
-    /**
-     * Live local preview for MainActivity so the user can compare against Xiaomi Digital Wellbeing on the spot.
-     */
+    private fun summarize(scan: UsageTimeline.Scan, zone: ZoneId, label: (String) -> String): TodayUsage {
+        val hourly = UsageTimeline.hourly(scan.spans, zone)
+        val apps = scan.spans.groupBy { it.pkg }.map { (pkg, rows) ->
+            label(pkg).ifEmpty { pkg } to rows.sumOf { it.end - it.start }
+        }.sortedByDescending { it.second }
+        return TodayUsage(hourly.sum(), apps, hourly)
+    }
+
+    fun todayUsage(ctx: Context): TodayUsage? {
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val scan = query(ctx, midnight(now, zone), now, zone) ?: return null
+        return summarize(scan, zone) { getAppLabel(ctx, it) }
+    }
+
+    private fun systemUsage(
+        ctx: Context, start: Long, now: Long, label: (String) -> String
+    ): SystemUsage.Ranking? {
+        val usm = ctx.getSystemService(UsageStatsManager::class.java) ?: return null
+        val buckets = try {
+            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, now)
+                ?.filterNot { it.packageName == UsageSupplement.REAR }?.map {
+                SystemUsage.Bucket(it.packageName.orEmpty(), it.firstTimeStamp, it.lastTimeStamp, it.totalTimeInForeground)
+            } ?: return null
+        } catch (_: RuntimeException) {
+            return null
+        }
+        return SystemUsage.ranking(buckets, start, now, label)
+    }
+
+    /** Local comparison only. System app totals may overlap and include launcher and paused use. */
+    fun todayComparison(ctx: Context): Comparison {
+        if (!isGranted(ctx)) return Comparison(null, null, null, null)
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val start = midnight(now, zone)
+        val labels = mutableMapOf<String, String>()
+        fun label(pkg: String) = labels.getOrPut(pkg) { getAppLabel(ctx, pkg) }
+        // An empty, successful query is a valid zero for KnowMe. A failed query stays null.
+        val events = readEvents(ctx, start, now, zone)
+        val combined = events?.let { combined(ctx, it, start, now) }
+        val local = combined?.let { summarize(it, zone, ::label) }
+        val unlocked = events?.let { ScreenTime.unlockedMs(it, start, now) }
+        val system = systemUsage(ctx, start, now, ::label)
+        return Comparison(local, system?.apps, unlocked, system?.start, combined?.supplementMs ?: 0L)
+    }
+
     fun getTodaySummaryText(ctx: Context): String {
         if (!isGranted(ctx)) return "今日亮屏统计：未授权使用情况访问"
-        val startOfDay = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val nowMs = System.currentTimeMillis()
-        val (sessions, _) = extractSessions(ctx, startOfDay, nowMs, includeOngoingAtEnd = true)
-        if (sessions.isEmpty()) return "今日亮屏统计：0 分钟"
-
-        var totalMs = 0L
-        val byApp = HashMap<String, Long>()
-        for (s in sessions) {
-            val clippedStart = maxOf(startOfDay, s.startMs)
-            val clippedEnd = minOf(nowMs, s.endMs)
-            val dur = (clippedEnd - clippedStart).coerceAtLeast(0L)
-            totalMs += dur
-            val label = s.appName.ifEmpty { s.pkg }
-            byApp[label] = (byApp[label] ?: 0L) + dur
+        val usage = todayUsage(ctx) ?: return "今日屏幕时长：暂时无法读取"
+        val mins = usage.totalMs / 60_000L
+        val duration = if (mins >= 60) "${mins / 60}小时${mins % 60}分" else "${mins}分钟"
+        val top = usage.apps.take(3).joinToString(" · ") { (name, ms) ->
+            val m = ms / 60_000L
+            if (m >= 60) "$name ${m / 60}h${m % 60}m" else "$name ${m}m"
         }
-        val totalMin = (totalMs / 60_000L).toInt()
-        val h = totalMin / 60
-        val m = totalMin % 60
-        val durTxt = if (h > 0) "${h}小时${m}分" else "${m}分钟"
-        val top3 = byApp.entries.sortedByDescending { it.value }.take(3).joinToString(" · ") {
-            val mins = (it.value / 60_000L).toInt()
-            val th = mins / 60
-            val tm = mins % 60
-            val tStr = if (th > 0) "${th}h${tm}m" else "${tm}m"
-            "${it.key} $tStr"
-        }
-        return "今日屏幕时长：$durTxt ($top3)"
+        return "今日屏幕时长：$duration" + if (top.isEmpty()) "" else " ($top)"
     }
 
     private fun resolveLauncherPackage(ctx: Context): String? = try {
@@ -242,6 +235,8 @@ object UsageEventsTracker {
         val pm = ctx.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().trim()
     } catch (_: PackageManager.NameNotFoundException) {
+        ""
+    } catch (_: SecurityException) {
         ""
     }
 }

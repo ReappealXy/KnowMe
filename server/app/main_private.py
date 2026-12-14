@@ -23,6 +23,7 @@ from .llm_client import LLMClient
 from .mihealth_bridge import MiHealthBrowserAuth, sync_mihealth_to_knowme
 from .schemas import PlaceLabelCreate, StayOverrideCreate
 from .spatial import compute_day_spatial_segments
+from .track import track_geojson
 from .worker import BackgroundWorker
 
 
@@ -102,6 +103,23 @@ def create_private_app(
         if not cfg.verify_private_token(tok):
             raise HTTPException(status_code=401, detail="Private authentication required")
 
+    def require_mobile_admin(request: Request, response: Response) -> None:
+        # Never allow the optional anonymous dashboard mode, cookies or URL tokens
+        # to grant or revoke access from outside the private network.
+        response.headers["Cache-Control"] = "no-store"
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:] if auth.lower().startswith("bearer ") else request.headers.get("X-Token", "")
+        if request.query_params or not cfg.private_token or not cfg.verify_private_token(token.strip()):
+            raise HTTPException(401, "Private token header required", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/v1/mobile/route-token", dependencies=[Depends(require_mobile_admin)])
+    def create_mobile_route_token() -> Dict[str, Any]:
+        return {"ok": True, "token": store.rotate_mobile_route_token()}
+
+    @app.delete("/api/v1/mobile/route-token", dependencies=[Depends(require_mobile_admin)])
+    def revoke_mobile_route_token() -> Dict[str, Any]:
+        return {"ok": True, "revoked": store.revoke_mobile_route_token()}
+
     @app.get("/api/v1/ui_config", dependencies=[Depends(require_private_auth)])
     def get_ui_config(request: Request, response: Response) -> Dict[str, Any]:
         tok = _extract_private_token(request)
@@ -153,81 +171,31 @@ def create_private_app(
         fmt: Literal["geojson", "gpx"] = Query(default="geojson"),
         coord: Literal["wgs84", "gcj02"] = Query(default="wgs84"),
     ) -> Response:
-        day_data = get_day(local_date)
-        features: List[Dict[str, Any]] = []
-        gpx_segments: List[List[tuple[float, float]]] = []
+        segments = get_day(local_date)["spatial_segments"]
+        if fmt == "geojson":
+            return Response(
+                content=json.dumps(track_geojson(segments, coord, view), ensure_ascii=False),
+                media_type="application/geo+json",
+            )
 
-        def _conv(lon: float, lat: float) -> List[float]:
-            if coord == "wgs84":
-                wlon, wlat = gcj02_to_wgs84(lon, lat)
-                return [round(wlon, 6), round(wlat, 6)]
-            return [round(lon, 6), round(lat, 6)]
-
-        for seg in day_data["spatial_segments"]:
-            st = seg["seg_type"]
-            if st in ("stay", "brief_stop") and seg.get("center_lon") is not None:
-                pt = _conv(float(seg["center_lon"]), float(seg["center_lat"]))
-                features.append(
-                    {
-                        "type": "Feature",
-                        "geometry": {"type": "Point", "coordinates": pt},
-                        "properties": {
-                            "seg_type": st,
-                            "place_name": seg.get("place_name"),
-                            "name_source": seg.get("name_source"),
-                            "start_ms": seg["start_ms"],
-                            "end_ms": seg["end_ms"],
-                            "duration_s": seg["duration_s"],
-                        },
-                    }
-                )
-            elif st == "trip":
-                path_src = (
-                    seg.get("matched_path")
-                    if (view == "matched" and seg.get("matched_path"))
-                    else seg.get("raw_path")
-                )
-                if path_src and len(path_src) >= 2:
-                    coords = [_conv(float(c[0]), float(c[1])) for c in path_src]
-                    features.append(
-                        {
-                            "type": "Feature",
-                            "geometry": {"type": "LineString", "coordinates": coords},
-                            "properties": {
-                                "seg_type": "trip",
-                                "mode_guess": seg.get("mode_guess"),
-                                "distance_m": seg.get("distance_m"),
-                                "road_matched": bool(view == "matched" and seg.get("matched_path")),
-                                "start_ms": seg["start_ms"],
-                                "end_ms": seg["end_ms"],
-                                "duration_s": seg["duration_s"],
-                            },
-                        }
-                    )
-                    gpx_pts = [gcj02_to_wgs84(float(c[0]), float(c[1])) for c in path_src]
-                    gpx_segments.append([(lat, lon) for lon, lat in gpx_pts])
-
-        if fmt == "gpx":
-            lines = [
-                '<?xml version="1.0" encoding="UTF-8"?>',
-                '<gpx version="1.1" creator="KnowMe" xmlns="http://www.topografix.com/GPX/1/1">',
-                f"  <trk><name>{escape(local_date)}</name>",
-            ]
-            for trkseg in gpx_segments:
-                lines.append("    <trkseg>")
-                for lat, lon in trkseg:
-                    lines.append(f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}"></trkpt>')
-                lines.append("    </trkseg>")
-            lines.append("  </trk></gpx>")
-            return PlainTextResponse("\n".join(lines), media_type="application/gpx+xml")
-
-        return Response(
-            content=json.dumps(
-                {"type": "FeatureCollection", "coord_sys": coord, "features": features},
-                ensure_ascii=False,
-            ),
-            media_type="application/geo+json",
-        )
+        lines = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<gpx version="1.1" creator="KnowMe" xmlns="http://www.topografix.com/GPX/1/1">',
+            f"  <trk><name>{escape(local_date)}</name>",
+        ]
+        for segment in segments:
+            if segment["seg_type"] != "trip":
+                continue
+            path = (segment.get("matched_path") if view == "matched" else None) or segment.get("raw_path")
+            if not path or len(path) < 2:
+                continue
+            lines.append("    <trkseg>")
+            for point in path:
+                lon, lat = gcj02_to_wgs84(float(point[0]), float(point[1]))
+                lines.append(f'      <trkpt lat="{lat:.6f}" lon="{lon:.6f}"></trkpt>')
+            lines.append("    </trkseg>")
+        lines.append("  </trk></gpx>")
+        return PlainTextResponse("\n".join(lines), media_type="application/gpx+xml")
 
     @app.get("/api/v1/places", dependencies=[Depends(require_private_auth)])
     def list_places() -> Dict[str, Any]:

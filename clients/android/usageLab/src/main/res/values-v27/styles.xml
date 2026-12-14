@@ -1,0 +1,6 @@
+<resources>
+    <style name="LabTheme" parent="LabBase">
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:navigationBarColor">#F3F6F4</item>
+    </style>
+</resources>

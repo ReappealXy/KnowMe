@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KnowMe 时长实验</string>
+    <string name="service_name">KnowMe 时长实验</string>
+    <string name="service_description">仅在你发起测试时工作。读取小米「今日屏幕使用时长」页上可见的时长，或依据应用切换估算微信、抖音用时。计时不读取窗口内容。结果只保存在本机，可随时关闭并清除。</string>
+    <style name="LabTheme" parent="LabBase" />
+    <style name="LabBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F3F6F4</item>
+        <item name="android:statusBarColor">#F3F6F4</item>
+        <item name="android:navigationBarColor">#103D35</item>
+        <item name="android:colorAccent">#006D54</item>
+    </style>
+</resources>

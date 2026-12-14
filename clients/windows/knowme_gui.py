@@ -70,7 +70,8 @@ from knowme_tray import (
 )
 from win_icons import get_app_icon_png, register_exe_path
 
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.1.4"
+MAIN_MIN_SIZE = (760, 520)  # Logical pixels. Native drag coordinates use physical pixels.
 MAIN_WIN_TITLE = "KnowMe"
 HUD_WIN_TITLE = "KnowMe Quick HUD"
 LOCAL_BRIDGE_PORT = 18910
@@ -281,13 +282,15 @@ class LocalStatsDB:
         with sqlite3.connect(self.db_path) as conn:
             all_rows = conn.execute("""SELECT exe,app_name,win_title,start_ms,end_ms,url_domain,
                 page_url,fav_icon,session_id,window_id,visit_id FROM local_pc_sessions
-                WHERE start_ms<? AND end_ms>? ORDER BY start_ms""", (hi,lo)).fetchall()
+                WHERE start_ms<? AND end_ms>? ORDER BY start_ms, rowid""", (hi,lo)).fetchall()
         if live_app and 0 < live_start_ms < min(now_ms, hi) and now_ms > lo:
             all_rows.append((*live_app[:3],live_start_ms,now_ms,*live_app[4:7],
                              f"pc-{live_start_ms}",window_id,visit_id))
+            if len(all_rows) > 1 and live_start_ms < all_rows[-2][3]:
+                all_rows.sort(key=lambda row: row[3])
         switches = 0
         prev_window = prev_visit = None
-        previous_end = 0
+        previous_end = lo
         hourly_ms = [0] * 24
         web_hourly_ms = [0] * 24
         by_exe: Dict[str, Dict[str, Any]] = {}
@@ -295,7 +298,11 @@ class LocalStatsDB:
         timeline: List[Dict[str, Any]] = []
 
         for exe, app_name, win_title, s_ms, e_ms, url_domain, page_url, fav_icon, sid, wid, vid in all_rows:
-            s_ms, e_ms = max(s_ms,lo), min(e_ms,hi)
+            # One PC has one foreground window. Keep only the uncovered part of
+            # each interval, before updating window switches and browser visits.
+            s_ms, e_ms = max(s_ms, previous_end), min(e_ms, hi)
+            if e_ms <= s_ms:
+                continue
             dur_ms = e_ms - s_ms
             window = (exe.lower(), wid)
             visit = (window, vid or page_url or win_title, url_domain)
@@ -304,8 +311,6 @@ class LocalStatsDB:
             new_visit = not contiguous or visit != prev_visit
             switches += int(prev_window is not None and window != prev_window)
             prev_window, prev_visit, previous_end = window, visit, e_ms
-            if dur_ms <= 0:
-                continue
             low = exe.lower()
             eff_domain = url_domain.strip().lower()
 
@@ -367,21 +372,20 @@ class LocalStatsDB:
                         dom_ent["hourly_ms"][hr] += chunk_dur
                 cur = chunk_end if chunk_end > cur else e_ms
 
-            if dur_ms > 0:
-                timeline.append(
-                    {
-                        "event_id": sid,
-                        "app_id": exe,
-                        "exe": exe,
-                        "app_name": app_name,
-                        "win_title": win_title,
-                        "url_domain": eff_domain,
-                        "page_url": page_url,
-                        "start_ms": s_ms,
-                        "end_ms": e_ms,
-                        "duration_ms": dur_ms,
-                    }
-                )
+            timeline.append(
+                {
+                    "event_id": sid,
+                    "app_id": exe,
+                    "exe": exe,
+                    "app_name": app_name,
+                    "win_title": win_title,
+                    "url_domain": eff_domain,
+                    "page_url": page_url,
+                    "start_ms": s_ms,
+                    "end_ms": e_ms,
+                    "duration_ms": dur_ms,
+                }
+            )
 
         apps_out: List[Dict[str, Any]] = []
         for ent in sorted(by_exe.values(), key=lambda x: x["duration_ms"], reverse=True):
@@ -543,7 +547,6 @@ NIF_MESSAGE = 0x00000001
 NIF_ICON = 0x00000002
 WS_EX_NOACTIVATE = 0x08000000
 SWP_NOACTIVATE = 0x0010
-SWP_SHOWWINDOW = 0x0040
 
 TPM_LEFTALIGN = 0x0000
 TPM_BOTTOMALIGN = 0x0020
@@ -716,7 +719,7 @@ def _apply_frame_theme(hwnd: int, theme: str) -> None:
         pass
 
 
-def apply_win11_frameless_chrome(title: str, is_tool_window: bool = False, theme: str = "dark") -> Optional[int]:
+def apply_win11_frameless_chrome(title: str, is_tool_window: bool = False, theme: str = "light") -> Optional[int]:
     if os.name != "nt":
         return None
     u32 = _GUI_U32
@@ -1112,7 +1115,8 @@ class KnowMeDesktopApp:
             "private_url": "http://127.0.0.1:8091",
             "private_token": "",
             "journal_dir": "",
-            "theme": "dark",
+            "theme": "light",
+            "theme_default_version": 1,
             "daily_goal_hours": 6.0,
             "media_limit_min": 120,
             "blacklist_exes": [],
@@ -1122,6 +1126,9 @@ class KnowMeDesktopApp:
         if self.cfg_path.is_file():
             try:
                 loaded = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+                # The old default was dark. Switch once, then honor manual theme changes.
+                if not loaded.get("theme_default_version") or loaded.get("theme") not in ("light", "dark"):
+                    loaded["theme"] = "light"
                 defaults.update(loaded)
                 return defaults
             except Exception:
@@ -1392,12 +1399,12 @@ class KnowMeDesktopApp:
 
     def _ensure_hwnds(self) -> None:
         if not self.main_hwnd:
-            self.main_hwnd = apply_win11_frameless_chrome(MAIN_WIN_TITLE, theme=self.cfg.get("theme", "dark"))
+            self.main_hwnd = apply_win11_frameless_chrome(MAIN_WIN_TITLE, theme=self.cfg.get("theme", "light"))
             if self.main_hwnd and not self._centered_once:
                 self._centered_once = True
                 self._center_and_clamp_main_window()
         if not self.hud_hwnd:
-            self.hud_hwnd = apply_win11_frameless_chrome(HUD_WIN_TITLE, is_tool_window=True, theme=self.cfg.get("theme", "dark"))
+            self.hud_hwnd = apply_win11_frameless_chrome(HUD_WIN_TITLE, is_tool_window=True, theme=self.cfg.get("theme", "light"))
 
     def _center_and_clamp_main_window(self) -> None:
         """Center main cockpit cleanly inside monitor work area above taskbar so bottom is never clipped."""
@@ -1666,7 +1673,14 @@ class KnowMeDesktopApp:
             cx0, cy0 = int(pt0.x), int(pt0.y)
             x0, y0 = int(rc0.left), int(rc0.top)
             w0, h0 = int(rc0.right - rc0.left), int(rc0.bottom - rc0.top)
-            min_w, min_h = 980, 650
+            try:
+                scale = (u32.GetDpiForWindow(hwnd) or 96) / 96.0
+            except AttributeError:
+                scale = 1.0
+            wx1, wy1, wx2, wy2 = self._get_monitor_work_area(cx0, cy0)
+            # Do not force a snapped, narrow window to grow when the drag starts.
+            min_w = min(round(MAIN_MIN_SIZE[0] * scale), wx2 - wx1, w0)
+            min_h = min(round(MAIN_MIN_SIZE[1] * scale), wy2 - wy1, h0)
             SWP_FLAGS = 0x0004 | 0x0010  # SWP_NOZORDER | SWP_NOACTIVATE
             ed = edge.lower()
             nx, ny, nw, nh = x0, y0, w0, h0
@@ -1682,15 +1696,11 @@ class KnowMeDesktopApp:
                     if "bottom" in ed:
                         nh = max(min_h, h0 + dy)
                     if "left" in ed:
-                        cand_w = w0 - dx
-                        if cand_w >= min_w:
-                            nw = cand_w
-                            nx = x0 + dx
+                        nw = max(min_w, w0 - dx)
+                        nx = x0 + w0 - nw
                     if "top" in ed:
-                        cand_h = h0 - dy
-                        if cand_h >= min_h:
-                            nh = cand_h
-                            ny = y0 + dy
+                        nh = max(min_h, h0 - dy)
+                        ny = y0 + h0 - nh
                     u32.SetWindowPos(hwnd, wt.HWND(0), nx, ny, nw, nh, SWP_FLAGS)
                 time.sleep(0.005)
             self._normal_rect = (nx, ny, nw, nh)
@@ -1748,24 +1758,62 @@ class KnowMeDesktopApp:
     def show_main_window(self) -> None:
         self.hide_hud()
         self._ensure_hwnds()
+        # Restore the managed Form too after a hidden launch or close-to-tray.
+        if self.main_win:
+            self.main_win.show()
         if os.name == "nt" and self.main_hwnd:
             u32 = _GUI_U32
             hwnd = wt.HWND(self.main_hwnd)
-            u32.ShowWindow(hwnd, 5)  # SW_SHOW
             if not u32.IsZoomed(hwnd):
                 u32.ShowWindow(hwnd, 9)  # SW_RESTORE
             u32.SetForegroundWindow(hwnd)
         elif self.main_win:
-            self.main_win.show()
             self.main_win.restore()
+
+    def _set_hud_visibility(self, visible: bool, generation: int) -> None:
+        """Show/hide the WinForms parent on its owner thread, including its child control."""
+        form = self.hud_win.native
+
+        def apply() -> None:
+            with self._hud_lock:
+                if generation != self._hud_generation or not self.running:
+                    return
+                try:
+                    if not visible:
+                        form.Hide()
+                        return
+                    x, y, right, bottom = self._hud_rect_phys
+                    # Position before showing. SWP_SHOWWINDOW alone leaves Form.Visible
+                    # false, while pywebview's show() calls Activate() unconditionally.
+                    if not _GUI_U32.SetWindowPos(wt.HWND(self.hud_hwnd), wt.HWND(-1),
+                                                 x, y, right-x, bottom-y, SWP_NOACTIVATE):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    form.Show()
+                    form.PerformLayout()
+                    form.Invalidate(True)
+                    self._start_hud_hover_watcher()
+                except Exception:
+                    self._hud_visible = False
+                    self.log.exception("Tray content visibility failed")
+
+        try:
+            if form.InvokeRequired:
+                # Never synchronously wait for the UI thread while holding _hud_lock.
+                from System import Action
+                form.BeginInvoke(Action(apply))
+            else:
+                apply()
+        except Exception:
+            self._hud_visible = False
+            self.log.exception("Could not schedule tray content visibility")
 
     def hide_hud(self) -> None:
         with self._hud_lock:
             self._hud_generation += 1
             self._hover_dwell_pending = False
-            if self._hud_visible and self.hud_hwnd:
-                _GUI_U32.ShowWindow(wt.HWND(self.hud_hwnd), 0)  # SW_HIDE
             self._hud_visible = False
+            if self.hud_hwnd and self.hud_win:
+                self._set_hud_visibility(False, self._hud_generation)
 
     def on_tray_mouse_hover(self, cursor_x: int, cursor_y: int) -> None:
         with self._hud_lock:
@@ -1778,11 +1826,12 @@ class KnowMeDesktopApp:
 
         def _dwell_check() -> None:
             time.sleep(0.16)
+            ready = self.hud_win and self.hud_win.events.loaded.wait(3)
             with self._hud_lock:
                 if self._hud_generation != generation:
                     return
                 self._hover_dwell_pending = False
-                if not self.running or self._hud_visible:
+                if not ready or not self.running or self._hud_visible:
                     return
                 if any(_GUI_U32.GetAsyncKeyState(k) & 0x8000 for k in (0x01, 0x02)):
                     return
@@ -1827,15 +1876,9 @@ class KnowMeDesktopApp:
                 target_x = max(wx1 + margin, min(cursor_x - pw // 2, wx2 - pw - margin))
                 target_y = max(wy1 + margin, min(wy2 - ph - margin, cursor_y - ph - margin))
 
-        # WinForms show() calls Activate(). Position and show the already-created
-        # HWND in one non-activating operation so the shell keeps foreground focus.
-        if not _GUI_U32.SetWindowPos(wt.HWND(self.hud_hwnd), wt.HWND(-1), target_x, target_y,
-                                     pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW):
-            self.log.warning("Tray popover placement failed: %s", ctypes.get_last_error())
-            return
         self._hud_rect_phys = (target_x, target_y, target_x + pw, target_y + ph)
         self._hud_visible = True
-        self._start_hud_hover_watcher()
+        self._set_hud_visibility(True, self._hud_generation)
 
     def _start_hud_hover_watcher(self) -> None:
         if os.name != "nt":
@@ -2309,7 +2352,7 @@ class KnowMeDesktopApp:
                             "switches_today": app_ref._ram_today_switches,
                             "top_apps_short": top_apps[:4],
                             "is_maximized": app_ref._is_maximized,
-                            "theme": app_ref.cfg.get("theme", "dark"),
+                            "theme": app_ref.cfg.get("theme", "light"),
                             "daily_goal_hours": float(app_ref.cfg.get("daily_goal_hours", 6.0)),
                             "selected_icon": app_ref.cfg.get("selected_icon", "01-xiaohei-timekeeper"),
                             "server_configured": bool(app_ref.cfg.get("private_url") and app_ref.cfg.get("private_token")),
@@ -2642,11 +2685,11 @@ class KnowMeDesktopApp:
             js_api=bridge,
             width=1260,
             height=820,
-            min_size=(960, 640),
+            min_size=MAIN_MIN_SIZE,
             frameless=True,
             easy_drag=False,
             hidden=self.start_minimized,
-            background_color="#090D16",
+            background_color="#F6F7F9" if self.cfg.get("theme", "light") == "light" else "#090D16",
         )
         self.main_win.events.closing += self._on_main_closing
 
@@ -2662,7 +2705,7 @@ class KnowMeDesktopApp:
             easy_drag=False,
             on_top=True,
             hidden=True,
-            background_color="#FFFFFF" if self.cfg.get("theme") == "light" else "#0B101C",
+            background_color="#FFFFFF" if self.cfg.get("theme", "light") == "light" else "#0B101C",
         )
 
         def _on_started() -> None:
