@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import sqlite3
+from contextlib import closing
 import sys
 import time
 import urllib.error
@@ -40,7 +41,7 @@ def resolve_data_dir() -> Path:
         return Path(env_p)
     if BOOTSTRAP_FILE.is_file():
         try:
-            b = json.loads(BOOTSTRAP_FILE.read_text(encoding="utf-8"))
+            b = json.loads(BOOTSTRAP_FILE.read_text(encoding="utf-8-sig"))
             dp = str(b.get("data_dir") or "").strip()
             if dp:
                 return Path(dp)
@@ -348,11 +349,11 @@ class LocalEventQueue:
         return removed + trimmed
 
     def pending_erases(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             return conn.execute("SELECT start_ms,end_ms,binding FROM erase_requests ORDER BY end_ms").fetchall()
 
     def complete_erase(self, start, end):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute("DELETE FROM erase_requests WHERE start_ms=? AND end_ms=?", (start, end))
 
     def count(self) -> int:
@@ -379,10 +380,12 @@ def flush_once(queue: LocalEventQueue, cfg: Dict[str, Any], log: logging.Logger,
         return False
 
     sig = hashlib.sha256(json.dumps(events, sort_keys=True).encode()).hexdigest()[:24]
+    batch_id = f"win-{sig}"
+    ids = [event["event_id"] for event in events]
     body = json.dumps(
         {
             "schema_version": 1,
-            "batch_id": f"win-{sig}",
+            "batch_id": batch_id,
             "sent_at_ms": int(time.time() * 1000),
             "events": events,
         },
@@ -404,7 +407,15 @@ def flush_once(queue: LocalEventQueue, cfg: Dict[str, Any], log: logging.Logger,
         try:
             with opener.open(req, timeout=8) as resp:
                 if 200 <= resp.status < 300:
-                    queue.delete_ids([e["event_id"] for e in events])
+                    # A proxy may reply with an HTML login page or a generic
+                    # HTTP 200. Only the exact server receipt releases a batch.
+                    receipt = json.loads(resp.read())
+                    if (not isinstance(receipt, dict) or receipt.get("ok") is not True
+                            or receipt.get("batch_id") != batch_id
+                            or set(receipt.get("accepted_ids", [])) != set(ids)):
+                        log.warning("Unconfirmed PC upload, keeping the batch for retry")
+                        continue
+                    queue.delete_ids(ids)
                     return True
         except Exception as exc:
             log.warning("Upload to %s failed: %s", url, exc)
@@ -472,7 +483,7 @@ def run_collector_loop(log: logging.Logger) -> None:
         log.error("Missing config at %s. Run with --init-config first.", CFG_PATH)
         sys.exit(1)
 
-    cfg = json.loads(CFG_PATH.read_text(encoding="utf-8"))
+    cfg = json.loads(CFG_PATH.read_text(encoding="utf-8-sig"))
     queue = LocalEventQueue(QUEUE_DB)
 
     cur_app: Optional[Tuple[str, str, str, str]] = None

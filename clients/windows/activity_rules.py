@@ -63,6 +63,13 @@ class BrowserReports:
         else:
             valid = (item for item in self.reports.values() if 0 <= now - item["ts_ms"] <= 25000)
             r = max(valid, key=lambda item: (item["window_focused"],item["ts_ms"]), default={})
-        if not r or not 0 <= now - r["ts_ms"] <= 25000 or (foreground and not r["window_focused"]):
+        if not r or not 0 <= now - r["ts_ms"] <= 25000:
+            return {"connected": False}
+        # No tab (including incognito) is an explicit exclusion. The
+        # extension sends window_focused=false for these reports as well.
+        # Dropping the tab ID here would enable the window-title fallback.
+        if r.get("tab_id") == -1:
+            return {"connected": True, "tab_id": -1, "browser": r["browser"], "audible": False}
+        if foreground and not r["window_focused"]:
             return {"connected": False}
         return dict(r, connected=True)

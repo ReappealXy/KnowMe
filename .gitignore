@@ -28,6 +28,9 @@ local.properties
 *.ico
 !clients/windows/assets/*.ico
 !clients/windows/icon_candidates/*.ico
+!clients/windows/v3/src-tauri/icons/icon.ico
+/clients/windows/v3/src-tauri/gen/
+/clients/windows/v3/coverage/
 
 # Python
 __pycache__/

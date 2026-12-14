@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"/>
+<title>KnowMe Quick HUD</title>
+<style>
+  :root{font:13px "Microsoft YaHei UI",sans-serif;color:#282f36;background:#f8fafc;--panel:#e0e9dd;--ink:#24372c;--rule:#d7dde1;color-scheme:light}
+  @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){background:#191c21;color:#edf1f5;--panel:#303f36;--ink:#d4e6d5;--rule:#333941;color-scheme:dark}}
+  :root[data-theme="dark"]{background:#191c21;color:#edf1f5;--panel:#303f36;--ink:#d4e6d5;--rule:#333941;color-scheme:dark}
+  body{margin:16px;overflow:hidden}header,section,li,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  header{font-weight:650} small{font-size:12px;opacity:.72}section{background:var(--panel);color:var(--ink);padding:12px 14px;border-radius:9px;margin:12px 0 8px}
+  b{display:block;font:600 23px/1.3 Consolas,monospace}ol{height:90px;list-style:none;padding:0;margin:0}li{height:28px;border-bottom:1px solid var(--rule)}
+  span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}em{font:14px Consolas,monospace}footer{margin-top:7px}button{background:none;font:inherit;color:inherit;cursor:pointer;border:1px solid var(--rule);padding:5px 12px;border-radius:6px}button:hover{background:var(--panel)}
+</style>
+<header>KnowMe <span id="status">正在读取</span></header>
+<section><div><small>今日记录</small><b id="all">--:--</b></div><div><small>今日活跃</small><b id="active">--:--</b></div></section>
+<ol></ol><footer><button id="pause">暂停 30 分钟</button><button id="open">打开仪表盘 ↗</button></footer>
+<script type="module" src="/src/hud.ts"></script>
+</html>

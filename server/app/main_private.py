@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -196,6 +197,36 @@ def create_private_app(
             lines.append("    </trkseg>")
         lines.append("  </trk></gpx>")
         return PlainTextResponse("\n".join(lines), media_type="application/gpx+xml")
+
+    @app.get("/api/v1/map/background", dependencies=[Depends(require_private_auth)])
+    def map_background(
+        response: Response,
+        lon: float = Query(..., ge=-180, le=180),
+        lat: float = Query(..., ge=-85, le=85),
+        zoom: int = Query(..., ge=1, le=17),
+    ) -> Dict[str, Any]:
+        """One optional GCJ-02 map image. The route is drawn locally in KnowMe."""
+        response.headers["Cache-Control"] = "no-store"
+        if not amap.enabled:
+            raise HTTPException(503, "请先配置高德 Web 服务密钥")
+        try:
+            with httpx.Client(timeout=8, trust_env=False) as client:
+                result = client.get(
+                    "https://restapi.amap.com/v3/staticmap",
+                    params={
+                        "key": amap.key,
+                        "location": f"{lon:.6f},{lat:.6f}",
+                        "zoom": zoom, "size": "960*480", "scale": 1,
+                    },
+                )
+                result.raise_for_status()
+        except httpx.HTTPError:
+            raise HTTPException(502, "高德底图暂不可用") from None
+        media = result.headers.get("content-type", "").split(";", 1)[0].lower()
+        if media not in {"image/png", "image/jpeg"} or not 0 < len(result.content) <= 3 * 1024**2:
+            raise HTTPException(502, "高德没有返回地图图片，请检查密钥与配额")
+        encoded = base64.b64encode(result.content).decode("ascii")
+        return {"ok": True, "image": f"data:{media};base64,{encoded}"}
 
     @app.get("/api/v1/places", dependencies=[Depends(require_private_auth)])
     def list_places() -> Dict[str, Any]:

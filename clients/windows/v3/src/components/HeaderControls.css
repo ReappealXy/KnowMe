@@ -1,0 +1,763 @@
+/* v0.4.2 header keys, their glass popovers (calendar, export menu) and the toast. The calendar is
+   react-day-picker (MIT); its stylesheet is not imported, and the few structural rules below follow it. */
+
+/* ---------- Raised keys ---------- */
+
+.page-header .window-actions {
+  align-items: center;
+}
+
+.hk-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The raised key, built like the selected nav key: face, sheen, rim, lit top, dark bottom, lift. */
+.hk-group,
+.hk-solo,
+.cal-key:not(:disabled) {
+  background-color: var(--nk-fill);
+  background-image: var(--nk-sheen);
+  box-shadow: 0 0 0 1px var(--nk-rim), inset 0 1px 0 var(--nk-hi), inset 0 -1px 0 var(--nk-lo), var(--nk-lift);
+}
+
+.hk-group {
+  display: inline-flex;
+  align-items: stretch;
+  height: 32px;
+  border-radius: var(--radius-key);
+}
+
+.hk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-key);
+  color: var(--ink);
+  font-size: var(--type-small);
+  white-space: nowrap;
+  transition: background-color 120ms var(--ease), box-shadow 120ms var(--ease), color 120ms var(--ease);
+}
+
+/* Segments of the grouped key: flat on the group's face, square where they meet. */
+.hk-group .hk {
+  --hk-groove: 0 0 transparent;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: var(--hk-groove);
+}
+
+.hk-group .hk:first-child {
+  border-radius: var(--radius-key) 0 0 var(--radius-key);
+}
+
+.hk-group .hk:last-child {
+  border-radius: 0 var(--radius-key) var(--radius-key) 0;
+}
+
+/* A groove between segments: a dark line with a lit line beside it. */
+.hk-group .hk + .hk {
+  --hk-groove: -1px 0 0 var(--nk-groove), inset 1px 0 0 var(--nk-hi);
+}
+
+.hk-step {
+  width: 30px;
+  padding: 0;
+}
+
+.hk-date {
+  padding: 0 10px 0 11px;
+}
+
+/* Digits (Inter) and 周X (Noto Sans SC) on one baseline; the ideographs sit a pixel low, so lift them. */
+.hk-date-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.hk-date-text .num {
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+.hk-week {
+  position: relative;
+  top: -1px;
+  color: var(--ink-2);
+}
+
+.hk-caret {
+  color: var(--ink-2);
+  transition: transform 160ms var(--ease);
+}
+
+.hk[aria-expanded="true"] .hk-caret {
+  transform: rotate(180deg);
+}
+
+.hk-export > svg:first-child,
+.hk-range > svg:first-child {
+  color: var(--ink-2);
+}
+
+.hk-group .hk:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.hk-solo:hover:not(:disabled, [aria-disabled="true"]) {
+  background-color: color-mix(in srgb, var(--nk-fill) 100%, var(--ink) 4%);
+}
+
+/* Pressed, and held down while its popover is open: the key sinks, like a pressed nav key. */
+.hk-group .hk:active:not(:disabled),
+.hk-group .hk[aria-expanded="true"] {
+  --muted: var(--ink-2);
+  background-color: var(--chip);
+  background-image: linear-gradient(to bottom, var(--nk-lo), transparent 80%);
+  box-shadow: var(--hk-groove), inset 0 2px 3px var(--nk-lo);
+}
+
+.hk-solo:active:not(:disabled, [aria-disabled="true"]),
+.hk-solo[aria-expanded="true"] {
+  --muted: var(--ink-2);
+  background-color: var(--chip);
+  background-image: linear-gradient(to bottom, var(--nk-lo), transparent 80%);
+  box-shadow: 0 0 0 1px var(--nk-rim), inset 0 2px 3px var(--nk-lo), var(--nk-lift-press);
+}
+
+.hk:disabled {
+  color: color-mix(in srgb, var(--ink-2) 32%, transparent);
+  cursor: default;
+}
+
+/* A key that cannot act now but keeps its tooltip (成就's 导出成就 with 暂无里程碑): dimmed like a disabled
+   key, icon and tag included, and still focusable. */
+.hk[aria-disabled="true"],
+.hk[aria-disabled="true"] > svg:first-child,
+.hk[aria-disabled="true"] .hk-tag {
+  color: color-mix(in srgb, var(--ink-2) 32%, transparent);
+  cursor: default;
+}
+
+/* Its body goes flat too (no sheen, highlight or lift, only the rim), so it does not read as pressable. */
+.hk-solo[aria-disabled="true"] {
+  background-image: none;
+  box-shadow: 0 0 0 1px var(--nk-rim);
+}
+
+/* A header key has no room above it: its tooltip opens below, as the menus do. */
+.page-header .unavailable-tooltip-bubble {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
+.hk[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* Segments: an inner ring on a rounded box, keeping the groove. */
+.hk-group .hk:focus-visible {
+  border-radius: var(--radius-key);
+  box-shadow: var(--hk-groove), inset 0 0 0 2px var(--accent);
+}
+
+.hk-solo:focus-visible {
+  box-shadow: 0 0 0 1px var(--nk-rim), inset 0 1px 0 var(--nk-hi), inset 0 -1px 0 var(--nk-lo), var(--nk-lift), var(--focus);
+}
+
+/* The format tag: plain UI type in a hairline box (pixel type stays on the e-ink screens). */
+.hk-tag {
+  justify-self: end;
+  min-width: 42px;
+  padding: 0 6px;
+  border-radius: var(--radius-tag);
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+  color: var(--ink-2);
+  font: 500 11px/18px var(--font-num);
+  font-style: normal;
+  letter-spacing: 0.06em;
+  text-align: center;
+}
+
+/* On a one-format key the tag takes the caret's place. */
+.hk-export .hk-tag {
+  min-width: 0;
+  margin-right: -4px;
+}
+
+/* ---------- Glass popover (calendar and menus) ---------- */
+
+.glass-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 40;
+  border-radius: var(--radius-dialog);
+  background-color: var(--glass-solid);
+  background-image: linear-gradient(to bottom, var(--glass-hi), transparent 44px);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--edge-strong),
+    inset 0 1px 0 var(--glass-hi),
+    0 4px 10px -4px var(--shade),
+    0 22px 44px -14px var(--shade-deep);
+  animation: pop-in calc(160ms * var(--motion-scale)) var(--ease);
+}
+
+.hk-cal-pop {
+  left: 0;
+  padding: 12px;
+  transform-origin: top left;
+}
+
+/* The calendar popover is one e-ink screen edge to edge: the e-ink paper (the dark theme's gradient) in
+   place of the glass; .paper adds the grain and the matte finish. styles.css loads after this sheet, so
+   the popover's position, shape and lift are restated over .paper's. */
+.glass-pop.hk-cal-pop {
+  position: absolute;
+  border-radius: var(--radius-dialog);
+  background: var(--eink-paper);
+  /* Under the dark gradient, and all that is left of it in forced colours (which drop gradients). */
+  background-color: var(--eink-paper-solid);
+  color: var(--eink-ink);
+  box-shadow:
+    0 0 0 1px var(--edge-strong),
+    0 4px 10px -4px var(--shade),
+    0 22px 44px -14px var(--shade-deep);
+}
+
+/* Above the grain and the finish. */
+.hk-cal-pop > * {
+  position: relative;
+  z-index: 1;
+}
+
+.hk-menu {
+  right: 0;
+  transform-origin: top right;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+/* ---------- Export menu ---------- */
+
+.hk-menu {
+  display: grid;
+  gap: 2px;
+  min-width: 216px;
+  padding: 6px;
+}
+
+.hk-menu-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: var(--radius-key);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: left;
+  transition: background-color 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+
+.hk-menu-item svg {
+  color: var(--ink-2);
+}
+
+.hk-menu-item:is(:hover, :focus-visible) {
+  color: var(--ink);
+  background-color: var(--nk-fill);
+  background-image: var(--nk-sheen);
+  box-shadow: 0 0 0 1px var(--nk-rim), inset 0 1px 0 var(--nk-hi), inset 0 -1px 0 var(--nk-lo), var(--nk-lift);
+}
+
+.hk-menu-item:is(:hover, :focus-visible) svg {
+  color: var(--accent);
+}
+
+/* Focus is drawn inside the row, so it never runs along the popover's own edge. */
+.hk-menu-item:focus-visible {
+  box-shadow:
+    0 0 0 1px var(--nk-rim),
+    inset 0 1px 0 var(--nk-hi),
+    inset 0 -1px 0 var(--nk-lo),
+    var(--nk-lift),
+    inset 0 0 0 2px var(--accent);
+}
+
+.hk-menu-item:active {
+  background-image: linear-gradient(to bottom, var(--nk-lo), transparent 70%);
+  box-shadow: 0 0 0 1px var(--nk-rim), inset 0 1px 2px var(--nk-lo), var(--nk-lift-press);
+}
+
+.hk-menu-rule {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--rule);
+}
+
+/* ---------- Calendar ---------- */
+
+/* Cells are even-sized and the pixel digits 6px wide, so centring lands every glyph on whole pixels. */
+.cal {
+  --cal-cell-w: 32px;
+  --cal-cell-h: 28px;
+  --cal-spacing: 6px;
+  --cal-weekday-h: 22px;
+  /* The screen's 4px top and 6px bottom padding, the weekday row, six weeks and the spacing between. */
+  --cal-grid-h: calc(10px + var(--cal-weekday-h) + 6 * var(--cal-cell-h) + 8 * var(--cal-spacing));
+  /* 6px screen padding + 6px spacing: the caption keys line up with the outer day cells. */
+  --cal-caption-inset: 12px;
+  position: relative;
+}
+
+.cal .rdp-months {
+  display: flex;
+}
+
+.cal .rdp-month_caption {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 32px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+  padding: 0 var(--cal-caption-inset);
+}
+
+.cal-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-key);
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  transition: background-color 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+
+.cal-key:disabled {
+  color: color-mix(in srgb, var(--ink-2) 30%, transparent);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  cursor: default;
+}
+
+.cal-key:not(:disabled):hover {
+  background-color: color-mix(in srgb, var(--nk-fill) 100%, var(--ink) 4%);
+}
+
+.cal-key:not(:disabled):active,
+.cal-key[aria-expanded="true"] {
+  --muted: var(--ink-2);
+  background-color: var(--chip);
+  background-image: linear-gradient(to bottom, var(--nk-lo), transparent 80%);
+  box-shadow: 0 0 0 1px var(--nk-rim), inset 0 2px 3px var(--nk-lo), var(--nk-lift-press);
+}
+
+.cal-key:focus-visible {
+  box-shadow: 0 0 0 1px var(--nk-rim), var(--focus);
+}
+
+.cal-caption {
+  font-family: var(--font-ui);
+  font-weight: 600;
+}
+
+.cal-caption svg {
+  color: var(--ink-2);
+}
+
+.cal-caption svg.is-flipped {
+  transform: rotate(180deg);
+}
+
+/* The day grid, in pixel type straight on the popover's e-ink surface. */
+.lcd-cal {
+  /* Hover and the range band: faint ink tints of the paper. */
+  --cal-hover: color-mix(in srgb, var(--eink-ink) 14%, transparent);
+  --cal-band: color-mix(in srgb, var(--eink-ink) 12%, transparent);
+  --cal-band-hover: color-mix(in srgb, var(--eink-ink) 24%, transparent);
+  /* A band cell reaches half the spacing to each side, so a range's cells meet across the gaps. */
+  --cal-reach: calc(var(--cal-spacing) / 2);
+  padding: 4px 6px 6px;
+  font-family: var(--font-pixel);
+  font-size: 12px;
+  line-height: 12px;
+}
+
+.lcd-cal > table {
+  border-collapse: separate;
+  border-spacing: var(--cal-spacing);
+}
+
+.lcd-cal .rdp-weekday {
+  height: var(--cal-weekday-h);
+  padding: 0;
+  color: var(--eink-dim);
+  font-weight: 400;
+}
+
+.lcd-cal .rdp-day {
+  padding: 0;
+  color: var(--eink-ink);
+}
+
+.lcd-cal .rdp-day_button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cal-cell-w);
+  height: var(--cal-cell-h);
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Pickable days of the next or previous month. */
+.lcd-cal .rdp-outside .rdp-day_button {
+  color: var(--eink-mid);
+}
+
+/* Days after today or before the data start. */
+.lcd-cal .rdp-day_button:disabled {
+  color: var(--eink-off);
+  cursor: default;
+}
+
+.lcd-cal .rdp-day_button:not(:disabled):hover {
+  background: var(--cal-hover);
+}
+
+/* Today: a 1px ink frame. */
+.lcd-cal .rdp-today .rdp-day_button {
+  outline: 1px solid var(--eink-ink);
+  outline-offset: -1px;
+}
+
+/* Range mode: the days between the ends sit on a faint ink band that runs across the gaps within a week
+   (react-day-picker also marks them selected, so they stay off the solid ink below). */
+/* Square where band cells meet, so no rounded corner notches the band. */
+.lcd-cal .rdp-range_middle .rdp-day_button {
+  border-radius: 0;
+  background: var(--cal-band);
+  box-shadow: calc(-1 * var(--cal-reach)) 0 0 var(--cal-band), var(--cal-reach) 0 0 var(--cal-band);
+  color: var(--eink-ink);
+}
+
+.lcd-cal .rdp-range_middle .rdp-day_button:hover {
+  background: var(--cal-band-hover);
+}
+
+/* --eink-mid would drop under 3:1 on the band over the dark paper. */
+.lcd-cal .rdp-range_middle.rdp-outside .rdp-day_button {
+  color: var(--eink-dim);
+}
+
+/* The band stops at the week's edges. */
+.lcd-cal .rdp-range_middle:first-child .rdp-day_button {
+  box-shadow: var(--cal-reach) 0 0 var(--cal-band);
+}
+
+.lcd-cal .rdp-range_middle:last-child .rdp-day_button {
+  box-shadow: calc(-1 * var(--cal-reach)) 0 0 var(--cal-band);
+}
+
+/* The picked day, and a range's ends: solid ink with paper-coloured digits. */
+.lcd-cal .rdp-selected:not(.rdp-range_middle) .rdp-day_button,
+.lcd-cal .rdp-selected:not(.rdp-range_middle) .rdp-day_button:hover {
+  background: var(--eink-ink);
+  color: var(--eink-paper-solid);
+}
+
+/* A range's ends reach into the band toward each other. */
+.lcd-cal .rdp-range_start:not(.rdp-range_end, :last-child) .rdp-day_button {
+  border-radius: 2px 0 0 2px;
+  box-shadow: var(--cal-reach) 0 0 var(--cal-band);
+}
+
+.lcd-cal .rdp-range_end:not(.rdp-range_start, :first-child) .rdp-day_button {
+  border-radius: 0 2px 2px 0;
+  box-shadow: calc(-1 * var(--cal-reach)) 0 0 var(--cal-band);
+}
+
+/* The focus ring outranks the today frame above. */
+.lcd-cal .rdp-day_button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---------- Month view (opened from the caption key) ---------- */
+
+.cal-months {
+  width: calc(7 * var(--cal-cell-w) + 8 * var(--cal-spacing) + 12px);
+}
+
+/* As tall as the day grid, so the popover keeps its size. */
+.cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  align-items: center;
+  gap: 6px;
+  height: var(--cal-grid-h);
+  padding: 4px var(--cal-caption-inset);
+}
+
+/* Months print like days: pixel type on the paper, the shown month in solid ink with a paper-coloured
+   label. The caption and the ‹ › keys stay the only raised keys on the screen. */
+.lcd-months {
+  font-family: var(--font-pixel);
+  font-size: 12px;
+  line-height: 12px;
+}
+
+.cal-month {
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--eink-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cal-month:not(:disabled):hover {
+  background: color-mix(in srgb, var(--eink-ink) 14%, transparent);
+}
+
+.cal-month.is-current,
+.cal-month.is-current:hover {
+  background: var(--eink-ink);
+  color: var(--eink-paper-solid);
+}
+
+.cal-month:disabled {
+  color: var(--eink-off);
+  cursor: default;
+}
+
+.cal-month:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---------- Toast ---------- */
+
+/* Above the modal scrim (40), below the help popovers (50): what a save says while a glass dialog is
+   open (保存失败 under the 成就海报 dialog) stays readable; the dialog's trap keeps Tab off it. Inset well
+   inside the page gutter (28px / 24px), so it floats over the panels instead of sitting in a panel's
+   corner. */
+.toast {
+  position: fixed;
+  right: 48px;
+  bottom: 44px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--radius-dialog);
+  /* A raised surface tinted with the accent, so it stands apart from the dark glass under it. */
+  --toast-tint: var(--accent);
+  background-color: color-mix(in srgb, var(--toast-tint) 14%, var(--toast-surface));
+  background-image: linear-gradient(to bottom, var(--glass-hi), transparent 44px);
+  color: var(--ink);
+  font-size: 14px;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--toast-tint) 45%, transparent),
+    inset 0 1px 0 var(--glass-hi),
+    0 6px 14px -4px var(--shade),
+    0 28px 56px -12px var(--shade-deep);
+  transform-origin: 100% 100%;
+  animation: toast-in calc(320ms * var(--motion-scale)) var(--ease) both;
+}
+
+/* Rises in from just below its place; a dismissed toast sinks back and fades (TOAST_EXIT_MS). */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+}
+
+.toast.is-leaving {
+  pointer-events: none;
+  animation: toast-out calc(200ms * var(--motion-scale)) cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.toast-icon {
+  flex: none;
+  color: var(--accent);
+}
+
+.toast.is-error .toast-icon {
+  color: var(--alert-ink);
+}
+
+.toast.is-error {
+  --toast-tint: var(--alert-ink);
+  color: var(--alert-ink);
+  font-weight: 500;
+}
+
+.toast-action {
+  margin-left: 6px;
+}
+
+/* Without a key the message sits evenly in the glass. */
+.toast:not(:has(.toast-action)) {
+  padding-right: 16px;
+}
+
+/* No message: the empty live regions stay in place, with no glass and nothing to hit. */
+.toast.is-idle {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+  animation: none;
+}
+
+/* Contrast themes: keys and popovers lose their paint; they get system-colour outlines, and the calendar's
+   day states become system colours. */
+@media (forced-colors: active) {
+  .hk-group,
+  .hk-solo,
+  .cal-key:not(:disabled) {
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+
+  .hk-tag {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .hk[aria-disabled="true"],
+  .hk[aria-disabled="true"] > svg:first-child,
+  .hk[aria-disabled="true"] .hk-tag {
+    color: GrayText;
+  }
+
+  .hk-solo[aria-disabled="true"]:not(:focus-visible),
+  .hk[aria-disabled="true"] .hk-tag {
+    outline-color: GrayText;
+  }
+
+  .glass-pop,
+  .toast:not(.is-idle) {
+    outline: 1px solid CanvasText;
+  }
+
+  .hk-group .hk + .hk {
+    border-left: 1px solid ButtonText;
+  }
+
+  .hk-solo[aria-expanded="true"],
+  .hk-group .hk[aria-expanded="true"],
+  .hk-menu-item:is(:hover, :focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  /* The key outlines above outrank the sheet's plain :focus-visible ring, so focus is restated here. */
+  :is(.hk-solo, .cal-key):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .hk-group .hk:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  /* Disabled days print in GrayText, so the pickable ones stand apart. */
+  .lcd-cal .rdp-disabled .rdp-day_button,
+  .cal-month:disabled {
+    color: GrayText;
+  }
+
+  /* A disabled ‹ or › keeps its frame, in GrayText, so the pair stays symmetrical. */
+  .cal-key:disabled {
+    outline: 1px solid GrayText;
+    outline-offset: -1px;
+  }
+
+  .cal-month:not(:disabled):hover {
+    outline: 1px dotted CanvasText;
+    outline-offset: -1px;
+  }
+
+  .cal-month.is-current,
+  .cal-month.is-current:hover {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .cal-month:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+
+  /* Forced colours drop the hover tint; a dotted frame takes its place. */
+  .lcd-cal .rdp-day_button:not(:disabled):hover {
+    outline: 1px dotted CanvasText;
+    outline-offset: -1px;
+  }
+
+  /* A range's middle days: a 1px Highlight frame between the solid Highlight ends. */
+  .lcd-cal .rdp-range_middle .rdp-day_button {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+
+  .lcd-cal .rdp-today .rdp-day_button {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .lcd-cal .rdp-selected:not(.rdp-range_middle) .rdp-day_button,
+  .lcd-cal .rdp-selected:not(.rdp-range_middle) .rdp-day_button:hover {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .lcd-cal .rdp-day_button:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+}

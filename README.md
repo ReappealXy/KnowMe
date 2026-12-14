@@ -1,5 +1,7 @@
 # KnowMe（知我）
 
+Windows 3.0.0 已加入独立安装的整合版。使用 [Global Software Timer v0.5.3](https://github.com/Awes0meE/Global-Software-Timer/tree/v0.5.3) 的桌面界面与计时核心，接回 KnowMe 的网页、手机、足迹、健康与日记。先退出旧版并关闭旧版自启。旧记录在「生活」中，新软件统计从首次启动开始。参阅 [使用、构建与测试说明](docs/WINDOWS-3.0.0.md) 和 [开源声明](clients/windows/v3/NOTICE.md)。在仓库根目录运行 `powershell -ExecutionPolicy Bypass -File clients/windows/v3/build.ps1` 可构建新版。下文的旧版桌面构建脚本仍用于 2.1.4。
+
 Windows 2.1.4 的升级注意事项、构建依赖与验收步骤见 [桌面端修复说明](docs/WINDOWS-2.1.4.md)。
 
 Android 1.5.0 支持在高德街道地图上查看最近七天的路线、停留地点和行程回放。首次进入「轨迹」页时点「启用高德地图」。详见[地图使用和升级说明](docs/ANDROID-1.5.0.md)。

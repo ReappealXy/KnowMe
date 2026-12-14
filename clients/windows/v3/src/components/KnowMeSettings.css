@@ -1,0 +1,92 @@
+/* Controls inherit the glass panel and the active theme's colours. */
+.km-settings-group { border-top: 1px solid var(--rule); }
+.km-settings-group > summary {
+  display: grid;
+  grid-template-columns: 36px 1fr auto;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 20px;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 500;
+}
+.km-settings-group > summary::-webkit-details-marker { display: none; }
+.km-settings-group > summary:hover { background: var(--chip); }
+.km-settings-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.km-settings-group[open] > summary > svg { transform: rotate(180deg); }
+.km-settings-group[open] > summary .settings-row-icon { color: var(--accent); }
+
+.km-settings-body, .km-setting-grid {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+  justify-items: stretch;
+}
+.km-settings-group > .km-settings-body { padding: 5px 24px 20px 70px; }
+.km-setting-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.km-setting-grid.km-setting-lists { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.km-setting-note {
+  margin: 0;
+  font-size: var(--type-small);
+  color: var(--muted);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.settings-group > .km-setting-note { padding: 0 20px 10px; }
+.km-setting-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.km-setting-line:empty { display: none; }
+.km-unavailable { padding: 10px 20px; color: var(--muted); }
+.km-settings-body label {
+  display: grid;
+  gap: 6px;
+  font-size: var(--type-small);
+  color: var(--ink-2);
+}
+.km-setting-line > label { display: inline-flex; align-items: center; white-space: nowrap; }
+.km-settings-body :is(input:not([type="checkbox"]), textarea, select) {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: var(--ink);
+  border-radius: var(--radius-key);
+  padding: 8px 10px;
+  background: var(--chip);
+  border: 1px solid var(--edge-strong);
+}
+.km-settings-body :is(textarea,input)::placeholder { color: var(--muted); }
+.km-settings-body textarea {
+  resize: vertical;
+  min-height: 104px;
+  line-height: 1.65;
+}
+.km-settings-body .km-setting-line select { width: auto; }
+.km-settings-body option { background: var(--glass-solid); color: var(--ink); }
+.km-settings-body input[type="number"] { width: 82px; }
+.km-settings-body input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.km-settings-body :is(input, textarea, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.km-settings-body > .button { justify-self: start; }
+.km-confirm {
+  padding: 12px;
+  background: var(--signal-wash);
+  border-radius: var(--radius-key);
+}
+.km-confirm p { width: 100%; margin: 0; overflow-wrap: anywhere; }
+.km-setting-note[role="alert"], .km-confirm button:last-child { color: var(--signal-ink); }
+.km-login-qr { width: min(100%, 660px); height: auto; border-radius: var(--radius-key); cursor: pointer; }
+.km-service-warning {
+  min-width: 0;
+  max-width: 36ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--signal-ink);
+  font-size: var(--type-small);
+}

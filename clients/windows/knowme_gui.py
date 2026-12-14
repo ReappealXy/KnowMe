@@ -29,6 +29,7 @@ import os
 import shutil
 import socket
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import threading
@@ -48,7 +49,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from PIL import Image, ImageDraw
-import webview
 
 from knowme_tray import (
     BOOTSTRAP_DIR,
@@ -211,6 +211,7 @@ class LocalStatsDB:
 
     def __init__(self, db_path: Path):
         self.db_path = db_path
+        self.annotations = None
         conn = sqlite3.connect(str(self.db_path))
         try:
             conn.execute(
@@ -250,7 +251,7 @@ class LocalStatsDB:
         local_date = datetime.fromtimestamp(start_ms / 1000).strftime("%Y-%m-%d")
         payload = dict(exe=exe, app_name=app_name, win_title=win_title, window_title=win_title,
                        url_domain=url_domain, start_ms=start_ms, end_ms=end_ms)
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute("""INSERT OR REPLACE INTO local_pc_sessions(
                 session_id,local_date,exe,app_name,start_ms,end_ms,duration_ms,win_title,
                 url_domain,page_url,fav_icon,window_id,visit_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -260,11 +261,13 @@ class LocalStatsDB:
                          (session_id, "pc.focus", start_ms, json.dumps(payload, ensure_ascii=False)))
 
     def erase_since_ms(self, cutoff_ms, remote_end=0, binding=""):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             n = LocalEventQueue.trim(conn, cutoff_ms)
             deleted = conn.execute("DELETE FROM local_pc_sessions WHERE start_ms>=?", (cutoff_ms,)).rowcount
             shortened = conn.execute("""UPDATE local_pc_sessions SET end_ms=?,duration_ms=?-start_ms
                 WHERE start_ms<? AND end_ms>?""", (cutoff_ms,cutoff_ms,cutoff_ms,cutoff_ms)).rowcount
+            if self.annotations is not None:
+                self.annotations.trim(conn, cutoff_ms)
             if remote_end and binding:
                 conn.execute("INSERT OR IGNORE INTO erase_requests VALUES (?,?,?)", (cutoff_ms,remote_end,binding))
         return dict(erased_queue=n, erased_local_sessions=deleted+shortened)
@@ -279,7 +282,7 @@ class LocalStatsDB:
         day = datetime.strptime(local_date, "%Y-%m-%d")
         lo = int(day.timestamp()*1000)
         hi = int((day + timedelta(days=1)).timestamp()*1000)
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             all_rows = conn.execute("""SELECT exe,app_name,win_title,start_ms,end_ms,url_domain,
                 page_url,fav_icon,session_id,window_id,visit_id FROM local_pc_sessions
                 WHERE start_ms<? AND end_ms>? ORDER BY start_ms, rowid""", (hi,lo)).fetchall()
@@ -970,11 +973,13 @@ class KnowMeDesktopApp:
     def __init__(self, start_minimized: bool = False, initial_uri: str = ""):
         self.log = _setup_logging()
         BOOTSTRAP_DIR.mkdir(parents=True, exist_ok=True)
-        self.data_dir = resolve_data_dir()
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        self._init_data_paths(self.data_dir)
+        self._init_collection(resolve_data_dir())
         register_url_protocol()
+        self._init_desktop(start_minimized, initial_uri)
 
+    def _init_collection(self, data_dir: Path) -> None:
+        """Shared by the v2 desktop and the headless v3 companion."""
+        self._init_data_paths(data_dir)
         self.res_dir = get_resource_dir()
         self.ui_dir = self.res_dir / "desktop_ui"
         self.cfg = self._load_cfg()
@@ -993,7 +998,6 @@ class KnowMeDesktopApp:
         self.media_active = False
         self.idle_cutoff_s = IDLE_CUTOFF_S
         self.running = True
-        self.start_minimized = start_minimized
         self.paused_until_s = float(self.cfg.get("paused_until_s") or 0)
         self.cur_app: Optional[Tuple[str, str, str, str, str, str, str]] = None
         self.cur_start_ms: int = 0
@@ -1018,6 +1022,8 @@ class KnowMeDesktopApp:
         self._ram_queue_depth: int = 0
         self._refresh_ram_snapshot()
 
+    def _init_desktop(self, start_minimized: bool, initial_uri: str) -> None:
+        self.start_minimized = start_minimized
         self._nav_lock = threading.Lock()
         self._pending_nav: Optional[Dict[str, Any]] = None
         if initial_uri:
@@ -1066,7 +1072,8 @@ class KnowMeDesktopApp:
         self.icon_cache_dir = self.data_dir / "icon_cache"
         self.icon_cache_dir.mkdir(parents=True, exist_ok=True)
         # Seamless auto-inherit if installer set a new DataDir while old config existed in BOOTSTRAP_DIR
-        if self.data_dir.resolve() != BOOTSTRAP_DIR.resolve():
+        if (not getattr(self, "offline", False) and not os.environ.get("KNOWME_DATA_DIR")
+                and self.data_dir.resolve() != BOOTSTRAP_DIR.resolve()):
             old_cfg = BOOTSTRAP_DIR / "desktop_config.json"
             old_db = BOOTSTRAP_DIR / "pc_queue.db"
             if not self.cfg_path.is_file() and old_cfg.is_file():
@@ -1121,18 +1128,21 @@ class KnowMeDesktopApp:
             "media_limit_min": 120,
             "blacklist_exes": [],
             "blacklist_keywords": [],
+            "blacklist_domains": [],
             "selected_icon": "01-xiaohei-timekeeper",
         }
         if self.cfg_path.is_file():
             try:
-                loaded = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+                loaded = json.loads(self.cfg_path.read_text(encoding="utf-8-sig"))
                 # The old default was dark. Switch once, then honor manual theme changes.
                 if not loaded.get("theme_default_version") or loaded.get("theme") not in ("light", "dark"):
                     loaded["theme"] = "light"
                 defaults.update(loaded)
                 return defaults
-            except Exception:
-                pass
+            except (ValueError, OSError, AttributeError):
+                # Never replace an unreadable file (including existing sync credentials).
+                self.log.error("Failed to read desktop_config.json")
+                raise
         self.cfg_path.write_text(json.dumps(defaults, ensure_ascii=False, indent=2), encoding="utf-8")
         return defaults
 
@@ -1216,7 +1226,7 @@ class KnowMeDesktopApp:
                 src_c.close()
 
         new_cfg = target / "desktop_config.json"
-        self.cfg_path.write_text(json.dumps(self.cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._save_cfg()
         shutil.copy2(self.cfg_path, new_cfg)
 
         old_journals = old_dir / "journals"
@@ -1301,6 +1311,7 @@ class KnowMeDesktopApp:
 
         if self.main_win:
             try:
+                import webview
                 res = self.main_win.create_file_dialog(webview.FOLDER_DIALOG, directory=start_dir)
                 if res and len(res) > 0:
                     return str(res[0])
@@ -1345,7 +1356,8 @@ class KnowMeDesktopApp:
             self.paused_until_s = now + minutes * 60 if minutes > 0 else 0
             self.cfg["paused_until_s"] = self.paused_until_s
             self._save_cfg()
-            self.tray.refresh_state()
+            if self.tray is not None:
+                self.tray.refresh_state()
 
     def erase_recent_minutes(self, minutes, remote=False):
         binding = erase_binding(self.cfg) if remote else ""
@@ -2024,7 +2036,9 @@ class KnowMeDesktopApp:
 
     def _rollback_idle(self, now):
         cutoff = self._last_confirmed
-        if self.cur_app and self.cur_start_ms > cutoff:
+        if (self.cur_app and self.cur_start_ms > cutoff) or (
+            not self.cur_app and now - cutoff >= self.idle_cutoff_s * 1000
+        ):
             self.stats_db.erase_since_ms(cutoff)
             self._refresh_ram_snapshot()
         self._close_session(cutoff)
@@ -2057,6 +2071,8 @@ class KnowMeDesktopApp:
         if not described:
             if raw:
                 self._last_confirmed = now
+            elif self.idle_s >= self.idle_cutoff_s:
+                self._rollback_idle(now)
             self._stop_activity(now, "excluded" if raw else "idle",
                                 "已排除记录" if raw else "当前无可记录窗口")
             return
@@ -2070,6 +2086,16 @@ class KnowMeDesktopApp:
             self._stop_activity(now, "idle", "已达到无操作计时上限")
             return
         playing = is_playing(exe, app[4], ext, media, exe in BROWSER_EXES)
+        # The companion has a separate activity track, independent of which
+        # window owns the foreground (including a second visible player).
+        labels = self.stats_db.annotations
+        if labels is not None:
+            if is_reading(exe, app[2]):
+                labels.observe("reading", app)
+            if media["gamepad_ms"] and 0 <= now - media["gamepad_ms"] < 2000:
+                labels.observe("gamepad", app)
+            if playing:
+                labels.observe("media", app)
         if playing:
             self._last_confirmed = now
             self._candidate = None
@@ -2087,7 +2113,11 @@ class KnowMeDesktopApp:
                 key = (other, alt[1])
                 if not self._candidate or self._candidate[0] != key:
                     self._candidate = (key, now)
-                if self.idle_s >= IDLE_CUTOFF_S:
+                if labels is not None:
+                    labels.observe("media", alt[0])
+                    self._last_confirmed = now
+                    self.media_active = self.idle_s >= IDLE_CUTOFF_S
+                elif self.idle_s >= IDLE_CUTOFF_S:
                     if not self.cur_app or self._window_id != "video:" + other:
                         start = max(self._candidate[1], self._last_confirmed)
                         self._rollback_idle(now)
@@ -2212,6 +2242,68 @@ class KnowMeDesktopApp:
 
     # ── Embedded Local HTTP Bridge & Private Server Proxy ─────────────────────
 
+    def state_snapshot(self, hud=False):
+        with self._capture_lock:
+            now_ms = int(time.time() * 1000)
+            today = datetime.now().strftime("%Y-%m-%d")
+            if self._ram_today_date != today:
+                self._refresh_ram_snapshot()
+            midnight = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()*1000)
+            cur_dur = max(0, now_ms - max(midnight, self.cur_start_ms)) if (self.cur_app and self.cur_start_ms > 0) else 0
+            rem_pause = max(0, int(self.paused_until_s - time.time())) if self.is_paused() else 0
+            top_apps = [dict(a) for a in self._ram_top_apps]
+            if self.cur_app and cur_dur > 0:
+                cur_exe_low = self.cur_app[0].lower()
+                matched = False
+                for a in top_apps:
+                    if a["exe"].lower() == cur_exe_low:
+                        a["duration_ms"] = int(a["duration_ms"]) + cur_dur
+                        matched = True
+                        break
+                if not matched:
+                    top_apps.append({
+                        "exe": self.cur_app[0],
+                        "app_id": self.cur_app[0],
+                        "app_name": self.cur_app[1],
+                        "duration_ms": cur_dur,
+                    })
+                top_apps.sort(key=lambda x: x["duration_ms"], reverse=True)
+            snapshot = {
+                "ok": True,
+                "version": APP_VERSION,
+                "state_code": self.state_code,
+                "state_label": self.state_label,
+                "paused": self.is_paused(),
+                "paused_rem_s": rem_pause,
+                "idle_s": round(self.idle_s, 1),
+                "idle_cutoff_s": self.idle_cutoff_s,
+                "cur_app": {
+                    "exe": self.cur_app[0],
+                    "app_name": self.cur_app[1],
+                    "win_title": self.cur_app[2],
+                    "url_domain": self.cur_app[4],
+                    "fav_icon": self.cur_app[6],
+                    "cur_dur_ms": max(0, now_ms - self._session_since) if self._session_since else 0,
+                }
+                if self.cur_app
+                else None,
+                "browser_ext": self.get_browser_ext_snapshot(),
+                "queue_depth": self._ram_queue_depth,
+                "last_sync_ok": self.last_sync_ok_str,
+                "today_total_ms": self._ram_today_base_ms + cur_dur,
+                "switches_today": self._ram_today_switches,
+                "top_apps_short": top_apps[:4],
+                "is_maximized": self._is_maximized,
+                "theme": self.cfg.get("theme", "light"),
+                "daily_goal_hours": float(self.cfg.get("daily_goal_hours", 6.0)),
+                "selected_icon": self.cfg.get("selected_icon", "01-xiaohei-timekeeper"),
+                "server_configured": bool(self.cfg.get("private_url") and self.cfg.get("private_token")),
+                "pending_nav": None if hud else self.pop_ui_nav(),
+                "pending_remote_erases": self._pending_erases,
+                "media_active": self.media_active,
+            }
+            return snapshot
+
     def _start_local_http_bridge(self) -> int:
         app_ref = self
 
@@ -2301,65 +2393,7 @@ class KnowMeDesktopApp:
                 qs = urllib.parse.parse_qs(parsed.query)
 
                 if path == "/api/local/state":
-                    with app_ref._capture_lock:
-                        now_ms = int(time.time() * 1000)
-                        today = datetime.now().strftime("%Y-%m-%d")
-                        if app_ref._ram_today_date != today:
-                            app_ref._refresh_ram_snapshot()
-                        midnight = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()*1000)
-                        cur_dur = max(0, now_ms - max(midnight, app_ref.cur_start_ms)) if (app_ref.cur_app and app_ref.cur_start_ms > 0) else 0
-                        rem_pause = max(0, int(app_ref.paused_until_s - time.time())) if app_ref.is_paused() else 0
-                        top_apps = [dict(a) for a in app_ref._ram_top_apps]
-                        if app_ref.cur_app and cur_dur > 0:
-                            cur_exe_low = app_ref.cur_app[0].lower()
-                            matched = False
-                            for a in top_apps:
-                                if a["exe"].lower() == cur_exe_low:
-                                    a["duration_ms"] = int(a["duration_ms"]) + cur_dur
-                                    matched = True
-                                    break
-                            if not matched:
-                                top_apps.append({
-                                    "exe": app_ref.cur_app[0],
-                                    "app_id": app_ref.cur_app[0],
-                                    "app_name": app_ref.cur_app[1],
-                                    "duration_ms": cur_dur,
-                                })
-                            top_apps.sort(key=lambda x: x["duration_ms"], reverse=True)
-                        snapshot = {
-                            "ok": True,
-                            "version": APP_VERSION,
-                            "state_code": app_ref.state_code,
-                            "state_label": app_ref.state_label,
-                            "paused": app_ref.is_paused(),
-                            "paused_rem_s": rem_pause,
-                            "idle_s": round(app_ref.idle_s, 1),
-                            "idle_cutoff_s": app_ref.idle_cutoff_s,
-                            "cur_app": {
-                                "exe": app_ref.cur_app[0],
-                                "app_name": app_ref.cur_app[1],
-                                "win_title": app_ref.cur_app[2],
-                                "url_domain": app_ref.cur_app[4],
-                                "fav_icon": app_ref.cur_app[6],
-                                "cur_dur_ms": max(0, now_ms - app_ref._session_since) if app_ref._session_since else 0,
-                            }
-                            if app_ref.cur_app
-                            else None,
-                            "browser_ext": app_ref.get_browser_ext_snapshot(),
-                            "queue_depth": app_ref._ram_queue_depth,
-                            "last_sync_ok": app_ref.last_sync_ok_str,
-                            "today_total_ms": app_ref._ram_today_base_ms + cur_dur,
-                            "switches_today": app_ref._ram_today_switches,
-                            "top_apps_short": top_apps[:4],
-                            "is_maximized": app_ref._is_maximized,
-                            "theme": app_ref.cfg.get("theme", "light"),
-                            "daily_goal_hours": float(app_ref.cfg.get("daily_goal_hours", 6.0)),
-                            "selected_icon": app_ref.cfg.get("selected_icon", "01-xiaohei-timekeeper"),
-                            "server_configured": bool(app_ref.cfg.get("private_url") and app_ref.cfg.get("private_token")),
-                            "pending_nav": None if qs.get("hud") else app_ref.pop_ui_nav(),
-                            "pending_remote_erases": app_ref._pending_erases,
-                            "media_active": app_ref.media_active,
-                        }
+                    snapshot = app_ref.state_snapshot(hud=bool(qs.get("hud")))
                     self._send_json(snapshot)
                     return
 
@@ -2676,6 +2710,7 @@ class KnowMeDesktopApp:
     # ── Lifecycle Entry ────────────────────────────────────────────────────────
 
     def run(self) -> None:
+        import webview
         bridge = WindowJsBridge(self)
         base_url = f"http://127.0.0.1:{self.http_port}"
 
@@ -2765,7 +2800,7 @@ def main() -> None:
     if os.name == "nt":
         k32 = _GUI_K32
         mutex = k32.CreateMutexW(None, False, MUTEX_NAME)
-        if k32.GetLastError() == 183:  # Already running -> pass URI & pop up window!
+        if ctypes.get_last_error() == 183:  # Already running -> pass URI & pop up window!
             _send_ipc_and_wake({"action": "wake", "uri": args.uri})
             return
         _keep_mutex_alive = mutex  # noqa: F841

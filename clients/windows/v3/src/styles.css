@@ -1,0 +1,3739 @@
+/*
+ * GST glass instrument.
+ * One world: a Mica-like glass shell (light or dark) floating over a soft glow, with
+ * matte e-ink screens set into it for today's readings. Glass is light and see-through;
+ * e-ink is quiet and does not glow. Signal orange is reserved for what is happening now;
+ * the accent colour marks selection and focus.
+ */
+
+@font-face {
+  font-family: "GST Pixel";
+  src: url("./assets/fonts/ark-pixel-12px-zh_hans.woff2") format("woff2");
+  font-display: swap;
+}
+
+/* Interface text: Inter (Latin, opsz + wght) with Noto Sans SC (GB2312, wght). Both variable, so 500 / 600 / 650
+   are real weights rather than YaHei's regular-or-bold. Same bundled files as the posters, under UI-only names. */
+@font-face {
+  font-family: "GST Inter";
+  src: url("./assets/fonts/poster/InterVariable-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* Numbers: Oxanium (Latin, variable wght 200–800). Its digits are tabular by default; CJK units such as 小时 fall back
+   to Noto Sans SC. Its digits are 0.69 em tall against Inter's 0.747 em, so it is drawn at 108% to keep Inter's
+   number height (digits are then 0.624 em wide, still narrower than Inter's 0.646 em). */
+@font-face {
+  font-family: "GST Num";
+  src: url("./assets/fonts/oxanium/Oxanium-Variable.woff2") format("woff2");
+  font-weight: 200 800;
+  size-adjust: 108%;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "GST Noto Sans SC";
+  src: url("./assets/fonts/poster/NotoSansSC-VF-gb2312.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --edge: rgba(255, 255, 255, 0.75);
+  --edge-strong: rgba(20, 30, 60, 0.18);
+  --ink: #17191d;
+  --ink-2: #33373e;
+  --muted: #5a606c;
+  --faint: #868b93;
+  --signal: #ff6a13;
+  --signal-ink: #b23f00;
+  --signal-wash: rgba(255, 106, 19, 0.12);
+  --lamp-off: #b3b7bd;
+  --shade: rgba(28, 34, 42, 0.12);
+  --shade-deep: rgba(28, 34, 42, 0.22);
+  --modal-scrim: rgb(0 0 0 / 45%);
+  --mix-1: #2f7de1;
+  --mix-2: #e2536a;
+  --mix-3: #1fa874;
+  --mix-4: #7d5ce0;
+  --mix-5: #d99a0b;
+  --mix-6: #0f9fb8;
+  --mix-7: #7b8594;
+  --focus: 0 0 0 2px var(--glass-solid), 0 0 0 4px var(--accent);
+  --font-ui: "GST Inter", "GST Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --font-num: "GST Num", "GST Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --font-pixel: "GST Pixel", "Microsoft YaHei UI", monospace;
+  --type-small: 13px;
+  --type-label: 12px;
+  --type-table-number: 15px;
+  --panel-gutter: 18px;
+  --panel-gap: 16px;
+  --type-lcd-unit: 24px;
+  --radius-tag: 4px;
+  --radius-dialog: 16px;
+  --radius-pill: 999px;
+  --radius-key: 9px;
+  --radius-panel: 16px;
+  /* An e-ink screen sits --screen-inset inside its panel and stays concentric with it (Apple HIG):
+     --radius-screen = --radius-panel - --screen-inset. */
+  --screen-inset: 8px;
+  --radius-screen: 8px;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --base: #eceef3;
+  --glow:
+    radial-gradient(820px 600px at 8% -6%, rgba(90, 160, 255, 0.34), transparent 62%),
+    radial-gradient(760px 640px at 98% 10%, rgba(240, 120, 190, 0.26), transparent 60%),
+    radial-gradient(860px 600px at 52% 110%, rgba(160, 130, 255, 0.3), transparent 62%);
+  --glass: rgba(255, 255, 255, 0.5);
+  --glass-solid: #f6f7f9;
+  --toast-surface: #ffffff;
+  /* 成就 lit plate under the pointer (v0.4.8): it rises. Light: the plate turns white with a soft grey halo and
+     a shadow below. Dark: the plate lightens a step, its edge turns a quiet grey and a pale grey glow falls below. */
+  --plate-hover-fill: #ffffff;
+  --plate-press-fill: #f2f4f7;
+  --plate-hover-ring: #ffffff;
+  --plate-hover-glow: 0 0 16px 3px rgba(20, 30, 60, 0.2), 0 10px 22px -8px rgba(20, 30, 60, 0.34);
+  --head-solid: var(--glass-solid);
+  /* Sticky table heads as a raised key strip (v0.4.1 variant B): an opaque top-lit fill, a 1px top
+     highlight, a hairline bottom edge and a short soft drop onto the rows (the --head-drop colour fading out),
+     like the slide switch's knob. */
+  --head-fill: linear-gradient(to bottom, #fcfcfd, #f1f3f6);
+  --head-hi: rgba(255, 255, 255, 0.9);
+  --head-rule: rgba(20, 30, 60, 0.1);
+  --head-drop: rgba(20, 30, 60, 0.12);
+  --glass-2: rgba(255, 255, 255, 0.55);
+  --chip: rgba(20, 30, 60, 0.06);
+  --on: rgba(255, 255, 255, 0.75);
+  --side: rgba(255, 255, 255, 0.38);
+  --rule: rgba(20, 30, 60, 0.07);
+  --glass-hi: rgba(255, 255, 255, 0.8);
+  --glass-shadow: 0 18px 46px rgba(60, 70, 110, 0.14), 0 0 0 1px rgba(20, 30, 60, 0.06);
+  /* 主题色 (v0.4.4): appearance.ts sets --user-accent-* inline on <html> for every choice but 蓝. */
+  --accent: var(--user-accent-light, #2f7de1);
+  --alert-ink: #b42318;
+  --alert-wash: rgba(180, 35, 24, 0.1);
+  --eink-paper: #fafaf7;
+  --eink-paper-solid: #fafaf7;
+  --eink-dial-paper: var(--eink-paper-solid);
+  --eink-ink: #0b0b0a;
+  --eink-dim: #45443f;
+  --eink-mid: #7c7b76;
+  /* Calendar days and months that cannot be picked: about 28% ink. */
+  --eink-off: rgba(11, 11, 10, 0.28);
+  --eink-track: rgba(11, 11, 10, 0.12);
+  --eink-ghost: rgba(11, 11, 10, 0.04);
+  --eink-grain: 0.06;
+  --eink-grain-blend: multiply;
+  --mix-glow: 0%;
+  --mix-shift: 0;
+  /* 3D slide switch (.toggle): recessed well, track rims, knob rim, ball face and lift. The off rims are
+     the same in both themes and resolve here, not against the switch's ancestors. */
+  --tg-well-off: inset 0 2px 3px -1px rgba(20, 30, 60, 0.34), inset 0 -1px 0 rgba(255, 255, 255, 0.75);
+  --tg-well-on:
+    inset 0 2px 3px -1px color-mix(in srgb, color-mix(in srgb, var(--accent) 30%, #000) 50%, transparent),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.32);
+  --tg-rim-off: var(--edge-strong);
+  --tg-rim-off-hover: color-mix(in srgb, var(--muted) 45%, transparent);
+  --tg-rim-on: color-mix(in srgb, var(--accent) 70%, var(--ink));
+  --tg-knob-rim: rgba(20, 30, 60, 0.16);
+  --tg-knob-rim-on: rgba(20, 30, 60, 0.16);
+  --tg-knob:
+    linear-gradient(to top, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 24%),
+    radial-gradient(circle at 32% 26%, #ffffff 0%, #f6f7f9 14%, #e3e6ea 40%, #c9ced5 68%, #b8bec7 80%, #b8bec7 100%);
+  --tg-lift: 0 1px 1px rgba(20, 30, 60, 0.3), 0 2px 5px rgba(20, 30, 60, 0.22);
+  --tg-lift-hover: 0 1px 1px rgba(20, 30, 60, 0.3), 0 3px 7px rgba(20, 30, 60, 0.28);
+  --tg-lift-press: 0 0.5px 1px rgba(20, 30, 60, 0.34), 0 1px 2px rgba(20, 30, 60, 0.16);
+  /* Raised nav key (.nav-key.is-active): face, top sheen, rim, lit top and dark bottom edges, lift;
+     and the flat outline a hovered key gets. */
+  --nk-fill: rgba(255, 255, 255, 0.92);
+  --nk-sheen:
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(to top, rgba(20, 30, 60, 0.045), rgba(20, 30, 60, 0) 45%);
+  --nk-rim: rgba(20, 30, 60, 0.12);
+  --nk-hi: #ffffff;
+  --nk-lo: rgba(20, 30, 60, 0.07);
+  --nk-lift: 0 1px 1px rgba(20, 30, 60, 0.14), 0 3px 9px rgba(20, 30, 60, 0.11);
+  --nk-lift-press: 0 0.5px 1px rgba(20, 30, 60, 0.16);
+  --nk-hover-fill: rgba(255, 255, 255, 0.42);
+  --nk-hover-rim: rgba(20, 30, 60, 0.07);
+  /* The groove between the segments of a grouped header key; light needs a darker dark line than --nk-lo,
+     or the segments read as one pill. */
+  --nk-groove: var(--edge-strong);
+  /* 时间轴 (v0.5.0). The 全天轨迹 band: how much of a software's colour a pill, a 挂机 stretch and a close-in tile
+     take, the glass highlights on them, and the faint twill over 挂机 (its ink over a pill's colour, and over a 挂机
+     stretch's faded face, away from the name's ink) (TimelineTrack.css). The software lanes' strip: the strength of 运行's
+     ribbon, 挂机's twill, the block's frame and the lift under a hovered block (LaneStrip.css), and the drop under
+     the lanes' readout (TimelineLanes.css). */
+  --tl-pill-mix: 82%;
+  --tl-idle-mix: 30%;
+  --tl-tile-mix: 38%;
+  --tl-twill: rgba(20, 30, 60, 0.18);
+  --tl-twill-idle: rgba(255, 255, 255, 0.32);
+  --tl-sheen-hi: rgba(255, 255, 255, 0.26);
+  --tl-bead-hi: rgba(255, 255, 255, 0.4);
+  --tl-strip-run: 0.28;
+  --tl-strip-run-hot: 0.38;
+  --tl-strip-hatch: 0.9;
+  --tl-strip-frame: 0.6;
+  --tl-strip-frame-hot: 0.84;
+  --tl-strip-lift: 0;
+  --tl-lanes-card: 0 10px 20px -12px rgba(40, 50, 90, 0.4), 0 1px 3px -1px rgba(40, 50, 90, 0.14);
+  /* The selection frame of the software under the pointer (band, lanes, ledger): a faint thin accent line (the
+     user, 2026-11-30: 「存在感做得小一些…透明度比较低的细线淡淡的感觉」). Only a hover hint; the pointer is the
+     real cue, so it is deliberately below 3:1. */
+  --tl-frame: color-mix(in srgb, var(--accent) 24%, transparent);
+  /* Ink on a solid accent fill (the 这一刻 tick box's tick). */
+  --on-accent: #ffffff;
+  /* 回放 (v0.5.0): how much of a software's colour a bar the hand has not reached takes; the clear glass bars of
+     hidden software (fill and rim, reached and not); the drop under the orbit's icons and the transport keys
+     (ReplayDial.css, TimelineReplay.css). */
+  --tl-rp-later: 24%;
+  --tl-rp-glass-on: 8%;
+  --tl-rp-glass-later: 2%;
+  --tl-rp-glass-rim: 24%;
+  --tl-rp-glass-rim-later: 11%;
+  --tl-rp-drop: rgba(28, 34, 42, 0.22);
+  /* The shadow under a car of the train into 回放 while it flies (TimelineMorph.tsx draws it on a canvas). */
+  --tl-morph-shade: rgba(40, 50, 90, 0.26);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --edge: rgba(255, 255, 255, 0.11);
+  --edge-strong: rgba(255, 255, 255, 0.18);
+  --ink: #f1f3f7;
+  --ink-2: #d5d9e0;
+  --muted: #98a0ad;
+  --faint: #8e8d86;
+  --signal: #ff7a2a;
+  --signal-ink: #ff9e63;
+  --signal-wash: rgba(255, 122, 42, 0.14);
+  --lamp-off: #3a3c41;
+  --shade: var(--modal-scrim);
+  --shade-deep: rgba(0, 0, 0, 0.6);
+  --mix-1: #5aa9ff;
+  --mix-2: #ff6b81;
+  --mix-3: #3ddc97;
+  --mix-4: #a78bfa;
+  --mix-5: #fbbf24;
+  --mix-6: #22d3ee;
+  --mix-7: #94a3b8;
+  --base: #17171a;
+  --glow:
+    radial-gradient(820px 600px at 10% -4%, rgba(80, 150, 255, 0.3), transparent 62%),
+    radial-gradient(760px 640px at 96% 14%, rgba(236, 92, 170, 0.24), transparent 60%),
+    radial-gradient(860px 600px at 52% 108%, rgba(150, 110, 255, 0.28), transparent 62%);
+  --glass: rgba(40, 40, 46, 0.42);
+  --glass-solid: #1e1e22;
+  --toast-surface: #34373f;
+  --plate-hover-fill: rgba(255, 255, 255, 0.11);
+  --plate-press-fill: rgba(255, 255, 255, 0.14);
+  --plate-hover-ring: rgba(255, 255, 255, 0.24);
+  --plate-hover-glow: 0 12px 24px -10px rgba(225, 230, 240, 0.4), 0 0 12px 0 rgba(255, 255, 255, 0.05);
+  --head-solid: #2a2a31;
+  --head-fill: linear-gradient(to bottom, #2e2e36, #27272e);
+  --head-hi: rgba(255, 255, 255, 0.07);
+  --head-rule: rgba(0, 0, 0, 0.45);
+  --head-drop: rgba(0, 0, 0, 0.35);
+  --glass-2: rgba(255, 255, 255, 0.06);
+  --chip: rgba(255, 255, 255, 0.07);
+  --on: rgba(255, 255, 255, 0.1);
+  --side: rgba(30, 30, 34, 0.55);
+  --rule: rgba(255, 255, 255, 0.07);
+  --glass-hi: rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  --accent: var(--user-accent-dark, #5aa9ff);
+  --alert-ink: #ff8a80;
+  --alert-wash: rgba(255, 138, 128, 0.08);
+  --eink-paper: linear-gradient(105deg, #1f2d40 0%, #281f40 45%, #401f40 100%);
+  --eink-paper-solid: #281f40;
+  --eink-dial-paper: #293244;
+  --eink-ink: #f7f7f9;
+  --eink-dim: #c4c1ca;
+  --eink-mid: #85828b;
+  /* About 20% here, so the --eink-mid days of the next or previous month still read as pickable. */
+  --eink-off: rgba(247, 247, 249, 0.2);
+  --eink-track: rgba(247, 247, 249, 0.14);
+  --eink-ghost: rgba(247, 247, 249, 0.05);
+  --eink-grain: 0.45;
+  --eink-grain-blend: soft-light;
+  --mix-glow: 40%;
+  --mix-shift: 1;
+  --tg-well-off: inset 0 2px 3px -1px rgba(0, 0, 0, 0.7), inset 0 -1px 0 rgba(255, 255, 255, 0.1);
+  --tg-well-on:
+    inset 0 2px 3px -1px color-mix(in srgb, color-mix(in srgb, var(--accent) 22%, #000) 60%, transparent),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.28);
+  --tg-rim-on: color-mix(in srgb, var(--accent) 78%, #000);
+  --tg-knob-rim: rgba(0, 0, 0, 0.22);
+  --tg-knob-rim-on: rgba(0, 0, 0, 0.5);
+  --tg-knob:
+    linear-gradient(to top, rgba(255, 255, 255, 0.4) 0%, rgba(255, 255, 255, 0) 24%),
+    radial-gradient(circle at 32% 26%, #ffffff 0%, #f6f7f9 14%, #e4e7eb 40%, #cbd0d7 68%, #bcc2ca 80%, #bcc2ca 100%);
+  --tg-lift: 0 1px 1px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.45);
+  --tg-lift-hover: 0 1px 1px rgba(0, 0, 0, 0.55), 0 3px 8px rgba(0, 0, 0, 0.55);
+  --tg-lift-press: 0 0.5px 1px rgba(0, 0, 0, 0.6), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --nk-fill: rgba(255, 255, 255, 0.1);
+  --nk-sheen:
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(to top, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0) 45%);
+  --nk-rim: rgba(0, 0, 0, 0.42);
+  --nk-hi: rgba(255, 255, 255, 0.16);
+  --nk-lo: rgba(0, 0, 0, 0.25);
+  --nk-lift: 0 1px 1px rgba(0, 0, 0, 0.5), 0 3px 9px rgba(0, 0, 0, 0.38);
+  --nk-lift-press: 0 0.5px 1px rgba(0, 0, 0, 0.55);
+  --nk-hover-fill: rgba(255, 255, 255, 0.05);
+  --nk-hover-rim: rgba(255, 255, 255, 0.06);
+  --nk-groove: var(--nk-lo);
+  --tl-pill-mix: 84%;
+  --tl-idle-mix: 44%;
+  --tl-tile-mix: 74%;
+  --tl-twill: rgba(0, 0, 0, 0.22);
+  --tl-twill-idle: rgba(0, 0, 0, 0.18);
+  --tl-sheen-hi: rgba(255, 255, 255, 0.16);
+  --tl-bead-hi: rgba(255, 255, 255, 0.22);
+  --tl-strip-run: 0.26;
+  --tl-strip-run-hot: 0.36;
+  --tl-strip-hatch: 0.86;
+  --tl-strip-frame: 0.56;
+  --tl-strip-frame-hot: 0.8;
+  --tl-strip-lift: 0.14;
+  --tl-lanes-card: 0 12px 22px -12px rgba(0, 0, 0, 0.75), 0 1px 3px -1px rgba(0, 0, 0, 0.5);
+  --tl-frame: color-mix(in srgb, var(--accent) 28%, transparent);
+  --on-accent: #0b0f16;
+  --tl-rp-later: 27%;
+  --tl-rp-glass-on: 15%;
+  --tl-rp-glass-later: 4%;
+  --tl-rp-glass-rim: 40%;
+  --tl-rp-glass-rim-later: 16%;
+  --tl-rp-drop: rgba(0, 0, 0, 0.6);
+  --tl-morph-shade: rgba(0, 0, 0, 0.5);
+}
+
+/* 主题色 variant B (v0.4.4): every choice but 蓝 builds the glow from the accent. The blobs keep today's
+   sizes, positions and fade stops; 蓝 (or no data-accent) keeps today's --glow exactly. Each override is
+   scoped to one theme, so a light value never leaks into dark.
+
+   Blob alphas (--glow-alpha-1 / -2 / -3): for each choice and theme, the largest whole percent, capped at the
+   mock's 45/26/30 light and 50/24/28 dark, at which every readability check over that blob's centre passes
+   (src/glow.ts, checked by glow.test.ts and contrast.test.ts). The bound is real text: in light --alert-ink
+   on --alert-wash over the glass, in dark --muted on the glass. 跟随 Windows has no row: appearance.ts runs
+   the same search on the clamped Windows pair and sets --user-glow-<theme>-1..3 inline; the fallbacks in the
+   glow rules (one set that holds for every accent the clamp can return) apply only while no readable pair
+   is known: a first frame without a cached pair, or a Windows accent that cannot be read.
+
+     choice        light        dark
+     跟随 Windows  runtime      runtime    (fallbacks 16 18 17 / 23 20 22)
+     青 cyan       26 26 29     27 24 28
+     绿 green      25 26 28     27 24 28
+     紫 violet     25 26 28     32 24 28
+     玫红 rose     22 26 26     31 24 28
+     琥珀 amber    27 26 30     25 24 28
+     石墨 graphite 25 26 28     27 24 28 */
+:root:not([data-theme="dark"])[data-accent]:not([data-accent="blue"]) {
+  --glow:
+    radial-gradient(
+      820px 600px at 8% -6%,
+      color-mix(in srgb, var(--accent) var(--glow-alpha-1, var(--user-glow-light-1, 16%)), transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      760px 640px at 98% 10%,
+      color-mix(in srgb, color-mix(in srgb, var(--accent) 40%, rgb(240, 120, 190)) var(--glow-alpha-2, var(--user-glow-light-2, 18%)), transparent),
+      transparent 60%
+    ),
+    radial-gradient(
+      860px 600px at 52% 110%,
+      color-mix(in srgb, color-mix(in srgb, var(--accent) 65%, rgb(160, 130, 255)) var(--glow-alpha-3, var(--user-glow-light-3, 17%)), transparent),
+      transparent 62%
+    );
+}
+
+:root[data-theme="dark"][data-accent]:not([data-accent="blue"]) {
+  --glow:
+    radial-gradient(
+      820px 600px at 10% -4%,
+      color-mix(in srgb, var(--accent) var(--glow-alpha-1, var(--user-glow-dark-1, 23%)), transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      760px 640px at 96% 14%,
+      color-mix(in srgb, color-mix(in srgb, var(--accent) 40%, rgb(236, 92, 170)) var(--glow-alpha-2, var(--user-glow-dark-2, 20%)), transparent),
+      transparent 60%
+    ),
+    radial-gradient(
+      860px 600px at 52% 108%,
+      color-mix(in srgb, color-mix(in srgb, var(--accent) 65%, rgb(150, 110, 255)) var(--glow-alpha-3, var(--user-glow-dark-3, 22%)), transparent),
+      transparent 62%
+    );
+}
+
+:root:not([data-theme="dark"])[data-accent="cyan"] {
+  --glow-alpha-1: 26%;
+  --glow-alpha-2: 26%;
+  --glow-alpha-3: 29%;
+}
+
+:root:not([data-theme="dark"])[data-accent="green"] {
+  --glow-alpha-1: 25%;
+  --glow-alpha-2: 26%;
+  --glow-alpha-3: 28%;
+}
+
+:root:not([data-theme="dark"])[data-accent="violet"] {
+  --glow-alpha-1: 25%;
+  --glow-alpha-2: 26%;
+  --glow-alpha-3: 28%;
+}
+
+:root:not([data-theme="dark"])[data-accent="rose"] {
+  --glow-alpha-1: 22%;
+  --glow-alpha-2: 26%;
+  --glow-alpha-3: 26%;
+}
+
+:root:not([data-theme="dark"])[data-accent="amber"] {
+  --glow-alpha-1: 27%;
+  --glow-alpha-2: 26%;
+  --glow-alpha-3: 30%;
+}
+
+:root:not([data-theme="dark"])[data-accent="graphite"] {
+  --glow-alpha-1: 25%;
+  --glow-alpha-2: 26%;
+  --glow-alpha-3: 28%;
+}
+
+:root[data-theme="dark"][data-accent="cyan"] {
+  --glow-alpha-1: 27%;
+  --glow-alpha-2: 24%;
+  --glow-alpha-3: 28%;
+}
+
+:root[data-theme="dark"][data-accent="green"] {
+  --glow-alpha-1: 27%;
+  --glow-alpha-2: 24%;
+  --glow-alpha-3: 28%;
+}
+
+:root[data-theme="dark"][data-accent="violet"] {
+  --glow-alpha-1: 32%;
+  --glow-alpha-2: 24%;
+  --glow-alpha-3: 28%;
+}
+
+:root[data-theme="dark"][data-accent="rose"] {
+  --glow-alpha-1: 31%;
+  --glow-alpha-2: 24%;
+  --glow-alpha-3: 28%;
+}
+
+:root[data-theme="dark"][data-accent="amber"] {
+  --glow-alpha-1: 25%;
+  --glow-alpha-2: 24%;
+  --glow-alpha-3: 28%;
+}
+
+:root[data-theme="dark"][data-accent="graphite"] {
+  --glow-alpha-1: 27%;
+  --glow-alpha-2: 24%;
+  --glow-alpha-3: 28%;
+}
+
+/* 墨水屏配色 (v0.4.4): each palette sets all 11 --eink-* tokens per theme. 极光 (or no data-eink) is the
+   token blocks above. */
+:root:not([data-theme="dark"])[data-eink="graphite"] {
+  --eink-paper: #e3e3e1;
+  --eink-paper-solid: #e3e3e1;
+  --eink-dial-paper: #e3e3e1;
+  --eink-ink: #111111;
+  --eink-dim: #434346;
+  --eink-mid: #6e6e72;
+  --eink-off: rgba(17, 17, 17, 0.28);
+  --eink-track: rgba(17, 17, 17, 0.12);
+  --eink-ghost: rgba(17, 17, 17, 0.04);
+  --eink-grain: 0.06;
+  --eink-grain-blend: multiply;
+}
+
+:root[data-theme="dark"][data-eink="graphite"] {
+  --eink-paper: linear-gradient(105deg, #22252b, #2a2c33);
+  --eink-paper-solid: #26282e;
+  --eink-dial-paper: #2c2f36;
+  --eink-ink: #ededf0;
+  --eink-dim: #b4b5bb;
+  --eink-mid: #85868d;
+  --eink-off: rgba(237, 237, 240, 0.2);
+  --eink-track: rgba(237, 237, 240, 0.14);
+  --eink-ghost: rgba(237, 237, 240, 0.05);
+  --eink-grain: 0.4;
+  --eink-grain-blend: soft-light;
+}
+
+:root:not([data-theme="dark"])[data-eink="night"] {
+  --eink-paper: #e2ebf6;
+  --eink-paper-solid: #e2ebf6;
+  --eink-dial-paper: #e2ebf6;
+  --eink-ink: #0b1422;
+  --eink-dim: #30435e;
+  --eink-mid: #5d7392;
+  --eink-off: rgba(11, 20, 34, 0.28);
+  --eink-track: rgba(11, 20, 34, 0.12);
+  --eink-ghost: rgba(11, 20, 34, 0.04);
+  --eink-grain: 0.06;
+  --eink-grain-blend: multiply;
+}
+
+:root[data-theme="dark"][data-eink="night"] {
+  --eink-paper: linear-gradient(105deg, #14233a, #1a2f4d);
+  --eink-paper-solid: #172943;
+  --eink-dial-paper: #1d3150;
+  --eink-ink: #e7eef8;
+  --eink-dim: #a9bad0;
+  --eink-mid: #6f84a1;
+  --eink-off: rgba(231, 238, 248, 0.2);
+  --eink-track: rgba(231, 238, 248, 0.14);
+  --eink-ghost: rgba(231, 238, 248, 0.05);
+  --eink-grain: 0.4;
+  --eink-grain-blend: soft-light;
+}
+
+:root:not([data-theme="dark"])[data-eink="warm"] {
+  --eink-paper: #f4eee1;
+  --eink-paper-solid: #f4eee1;
+  --eink-dial-paper: #f4eee1;
+  --eink-ink: #2a2218;
+  --eink-dim: #5a4d3c;
+  --eink-mid: #857660;
+  --eink-off: rgba(42, 34, 24, 0.28);
+  --eink-track: rgba(42, 34, 24, 0.13);
+  --eink-ghost: rgba(42, 34, 24, 0.05);
+  --eink-grain: 0.08;
+  --eink-grain-blend: multiply;
+}
+
+:root[data-theme="dark"][data-eink="warm"] {
+  --eink-paper: linear-gradient(105deg, #2a231b, #3a2c20);
+  --eink-paper-solid: #322719;
+  --eink-dial-paper: #3a2e22;
+  --eink-ink: #f4ead8;
+  --eink-dim: #cdbfa6;
+  --eink-mid: #958670;
+  --eink-off: rgba(244, 234, 216, 0.2);
+  --eink-track: rgba(244, 234, 216, 0.14);
+  --eink-ghost: rgba(244, 234, 216, 0.05);
+  --eink-grain: 0.42;
+  --eink-grain-blend: soft-light;
+}
+
+:root:not([data-theme="dark"])[data-eink="forest"] {
+  --eink-paper: #e1ede4;
+  --eink-paper-solid: #e1ede4;
+  --eink-dial-paper: #e1ede4;
+  --eink-ink: #0e1a14;
+  --eink-dim: #31503f;
+  --eink-mid: #5e7a6b;
+  --eink-off: rgba(14, 26, 20, 0.28);
+  --eink-track: rgba(14, 26, 20, 0.12);
+  --eink-ghost: rgba(14, 26, 20, 0.04);
+  --eink-grain: 0.06;
+  --eink-grain-blend: multiply;
+}
+
+:root[data-theme="dark"][data-eink="forest"] {
+  --eink-paper: linear-gradient(105deg, #16302a, #1d3b33);
+  --eink-paper-solid: #1a352e;
+  --eink-dial-paper: #1f3d35;
+  --eink-ink: #e8f2ec;
+  --eink-dim: #aac3b6;
+  --eink-mid: #6f9183;
+  --eink-off: rgba(232, 242, 236, 0.2);
+  --eink-track: rgba(232, 242, 236, 0.14);
+  --eink-ghost: rgba(232, 242, 236, 0.05);
+  --eink-grain: 0.4;
+  --eink-grain-blend: soft-light;
+}
+
+/* The 墨水屏配色 chips in 设置: each chip carries its own palette's paper and ink for the theme shown,
+   whatever palette the root has (settingsPage.test.tsx checks them against the blocks above). */
+:root:not([data-theme="dark"]) [data-eink-chip="aurora"] {
+  --eink-paper: #fafaf7;
+  --eink-ink: #0b0b0a;
+}
+
+:root[data-theme="dark"] [data-eink-chip="aurora"] {
+  --eink-paper: linear-gradient(105deg, #1f2d40 0%, #281f40 45%, #401f40 100%);
+  --eink-ink: #f7f7f9;
+}
+
+:root:not([data-theme="dark"]) [data-eink-chip="graphite"] {
+  --eink-paper: #e3e3e1;
+  --eink-ink: #111111;
+}
+
+:root[data-theme="dark"] [data-eink-chip="graphite"] {
+  --eink-paper: linear-gradient(105deg, #22252b, #2a2c33);
+  --eink-ink: #ededf0;
+}
+
+:root:not([data-theme="dark"]) [data-eink-chip="night"] {
+  --eink-paper: #e2ebf6;
+  --eink-ink: #0b1422;
+}
+
+:root[data-theme="dark"] [data-eink-chip="night"] {
+  --eink-paper: linear-gradient(105deg, #14233a, #1a2f4d);
+  --eink-ink: #e7eef8;
+}
+
+:root:not([data-theme="dark"]) [data-eink-chip="warm"] {
+  --eink-paper: #f4eee1;
+  --eink-ink: #2a2218;
+}
+
+:root[data-theme="dark"] [data-eink-chip="warm"] {
+  --eink-paper: linear-gradient(105deg, #2a231b, #3a2c20);
+  --eink-ink: #f4ead8;
+}
+
+:root:not([data-theme="dark"]) [data-eink-chip="forest"] {
+  --eink-paper: #e1ede4;
+  --eink-ink: #0e1a14;
+}
+
+:root[data-theme="dark"] [data-eink-chip="forest"] {
+  --eink-paper: linear-gradient(105deg, #16302a, #1d3b33);
+  --eink-ink: #e8f2ec;
+}
+/* Glass switch: panels and the sidebar draw through these, never --glass / --side directly. */
+:root {
+  --glass-surface: var(--glass);
+  --side-surface: var(--side);
+  --glass-filter: blur(30px) saturate(1.4);
+}
+
+/* Opaque panels, glow kept: Windows transparency off, reduced transparency, or no blur support. */
+:root[data-glass="off"] {
+  --glass-surface: var(--glass-solid);
+  --side-surface: var(--glass-solid);
+  --glass-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-surface: var(--glass-solid);
+    --side-surface: var(--glass-solid);
+    --glass-filter: none;
+  }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  :root {
+    --glass-surface: var(--glass-solid);
+    --side-surface: var(--glass-solid);
+    --glass-filter: none;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--glow), var(--base);
+  color: var(--ink);
+  font: 14px/1.5 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  /* A desktop window: labels, readouts and table cells are not text to select, so a drag across the page
+     never paints a selection. Fields and error notices stay selectable. */
+  user-select: none;
+}
+
+:is(input, textarea, [contenteditable="true"], .warning) {
+  user-select: text;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+/* Bold text sits one step below the browser's 700: titles, names and table heads read as 600. */
+b,
+strong,
+th,
+h1,
+h2,
+h3 {
+  font-weight: 600;
+}
+
+button {
+  cursor: pointer;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: inherit;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge-strong) transparent;
+}
+
+/* Numbers read at 500; :where keeps b / strong numbers at their 600. */
+:where(.num) {
+  font-weight: 500;
+}
+
+.num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+/* A hairline (1/8 em) between a number and the Chinese unit that follows it, so 412.6小时 and 18分钟前 do not run
+   together. The text itself is unchanged; a WebView2 without text-autospace keeps the old tight look. */
+.num,
+.panel-count,
+.focused-table-row > span,
+.discovered-last-opened,
+.add-software-last-opened,
+.background-table td {
+  text-autospace: normal;
+}
+
+.skip-link {
+  position: fixed;
+  left: 12px;
+  top: -48px;
+  z-index: 20;
+  padding: 8px 12px;
+  border-radius: var(--radius-key);
+  background: var(--glass-solid);
+  box-shadow: 0 2px 8px var(--shade-deep);
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+/* ---------- Shell ---------- */
+
+.desktop-root {
+  height: 100%;
+}
+
+/* The sidebar column is the 232px card plus its 12px left inset (glass decision C). */
+.app-shell {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  height: 100%;
+}
+
+.sidebar {
+  position: relative;
+  z-index: 4; /* its tooltips reach over the glass panels */
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* A floating glass card (Apple's floating sidebar, glass decision C): inset from the window on the panel
+     recipe, so the glow runs on beneath it. */
+  margin: 10px 0 10px 12px;
+  padding: 20px 14px 16px;
+  border-radius: var(--radius-panel);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
+  background: var(--side-surface);
+  box-shadow: var(--glass-shadow), inset 0 2px 0 var(--glass-hi);
+  backdrop-filter: var(--glass-filter);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 6px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.brand-mark {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.brand-copy {
+  min-width: 0;
+}
+
+.brand h1 {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.side-nav {
+  /* The current page's raised key glides between keys (v0.4.8, motion.ts useSelectionGlide). */
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.nav-key-slot {
+  display: block;
+}
+
+.nav-key-slot:is([data-page="life"], [data-page="settings"]) {
+  border-top: 1px solid var(--rule);
+  padding-top: 5px;
+  margin-top: 2px;
+}
+
+@media (max-height: 719px) {
+  .side-nav {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+}
+
+.nav-key {
+  --nav-fill: transparent;
+  --nav-sheen: none;
+  --nav-shadow: 0 0 transparent;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: clamp(32px, calc((100vh - 290px) / 13), 44px);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-key);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: left;
+  transition: background-color 160ms var(--ease), box-shadow 160ms var(--ease), color 160ms var(--ease);
+}
+
+/* The states below only set --nav-fill / --nav-sheen / --nav-shadow; this one rule paints them. */
+.nav-key:not([aria-disabled="true"]),
+.nav-key.is-active {
+  background-color: var(--nav-fill);
+  background-image: var(--nav-sheen);
+  box-shadow: var(--nav-shadow);
+}
+
+.nav-key:not([aria-disabled="true"]):hover {
+  --muted: var(--ink-2);
+  --nav-fill: var(--nk-hover-fill);
+  --nav-shadow: 0 0 0 1px var(--nk-hover-rim);
+}
+
+.nav-key:not([aria-disabled="true"]):active {
+  --muted: var(--ink-2);
+  --nav-fill: var(--chip);
+  --nav-shadow: 0 0 0 1px var(--nk-hover-rim), inset 0 1px 2px var(--nk-lo);
+}
+
+/* The current page stands up off the sidebar like the toggle knob; a press pushes it in. */
+.nav-key.is-active,
+.nav-key.is-active:hover {
+  --muted: var(--ink-2);
+  --nav-fill: var(--nk-fill);
+  --nav-sheen: var(--nk-sheen);
+  --nav-shadow: 0 0 0 1px var(--nk-rim), inset 0 1px 0 var(--nk-hi), inset 0 -1px 0 var(--nk-lo), var(--nk-lift);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.nav-key.is-active:active {
+  --nav-shadow: 0 0 0 1px var(--nk-rim), inset 0 1px 2px var(--nk-lo), var(--nk-lift-press);
+}
+
+.nav-key.is-active svg {
+  color: var(--accent);
+}
+
+/* The state shadows outrank the global focus ring, so it is appended to them. */
+.nav-key:not([aria-disabled="true"]):focus-visible {
+  box-shadow: var(--nav-shadow), var(--focus);
+}
+
+.nav-key em {
+  margin-left: auto;
+  padding: 0 5px;
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--radius-tag);
+  color: var(--muted);
+  font-size: var(--type-label);
+  font-style: normal;
+  line-height: 17px;
+}
+
+.sidebar-footer {
+  display: grid;
+  gap: 6px;
+  margin-top: auto;
+  padding: 14px 8px 0;
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sidebar-footer span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.sidebar-footer .live-status {
+  color: var(--ink);
+}
+
+.sidebar-footer small {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: var(--type-label);
+  letter-spacing: 0.12em;
+}
+
+.sidebar-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.sidebar-foot-row small {
+  margin-top: 0;
+}
+
+/* 收起 / 展开侧栏 (Apple HIG: people can hide the sidebar). A quiet key like the nav keys at rest. */
+.sidebar-toggle {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px -4px -4px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-key);
+  background: transparent;
+  color: var(--ink-2);
+  transition: background-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+
+.sidebar-toggle:hover {
+  background: var(--nk-hover-fill);
+  box-shadow: 0 0 0 1px var(--nk-hover-rim);
+}
+
+.sidebar-toggle:active {
+  --muted: var(--ink-2);
+  background: var(--chip);
+}
+
+.sidebar-toggle:focus-visible {
+  box-shadow: var(--focus);
+}
+
+/* Name bubbles for the keys that show only an icon: the toggle, and the nav keys in the rail. Drawn like the
+   unavailable bubble, to the right of the key. */
+.sidebar-toggle[data-label]::after,
+.is-rail .nav-key[data-label]::after {
+  content: attr(data-label);
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  z-index: 30;
+  padding: 5px 9px;
+  border-radius: var(--radius-key);
+  background: var(--ink);
+  color: var(--glass-solid);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  transform: translateY(-50%);
+  box-shadow: 0 4px 12px var(--shade-deep);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 120ms var(--ease), visibility 120ms;
+}
+
+.sidebar-toggle[data-label]:hover::after,
+.sidebar-toggle[data-label]:focus-visible::after,
+.is-rail .nav-key[data-label]:hover::after,
+.is-rail .nav-key[data-label]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* The icon rail: the sidebar folded to its icons (by the toggle, or by itself below 1200 CSS px). Names stay in
+   the accessibility tree; only their text is hidden. */
+.app-shell.is-rail {
+  grid-template-columns: 80px minmax(0, 1fr);
+}
+
+.is-rail .sidebar {
+  padding: 16px 12px 14px;
+}
+
+.is-rail .brand {
+  justify-content: center;
+  padding: 0 0 14px;
+}
+
+.is-rail .brand-mark {
+  width: 36px;
+  height: 36px;
+}
+
+.is-rail .brand-copy,
+.is-rail .nav-key > span,
+.is-rail .sidebar-foot-row small {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.is-rail .side-nav {
+  justify-items: center;
+  margin-top: 14px;
+}
+
+.is-rail .nav-key {
+  position: relative;
+  justify-content: center;
+  width: 44px;
+  padding: 0;
+}
+
+.is-rail .nav-key em {
+  display: none;
+}
+
+.is-rail .sidebar-footer {
+  justify-items: center;
+  padding: 12px 0 0;
+}
+
+/* The lamp stays; its words are read out but not drawn. */
+.is-rail .sidebar-footer .live-status {
+  gap: 0;
+  font-size: 0;
+}
+
+.is-rail .sidebar-foot-row {
+  order: -1;
+  margin: 0 0 6px;
+}
+
+.is-rail .sidebar-toggle {
+  margin: 0;
+}
+
+@media (forced-colors: active) {
+  .sidebar-toggle[data-label]::after,
+  .is-rail .nav-key[data-label]::after {
+    border: 1px solid CanvasText;
+  }
+}
+
+.workspace {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 28px 14px;
+}
+
+.page-header h2 {
+  font-family: var(--font-ui);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.window-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.button,
+.panel-link,
+.text-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-key);
+  background: var(--glass-2);
+  color: var(--ink-2);
+  font-size: var(--type-small);
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px var(--edge);
+  transition: box-shadow 120ms var(--ease), background-color 120ms var(--ease);
+}
+
+.button:hover:not(:disabled),
+.panel-link:not([aria-disabled="true"]):hover,
+.text-action:hover {
+  --muted: var(--ink-2);
+  background: var(--on);
+}
+
+.button:active:not(:disabled, .button-primary),
+.panel-link:not([aria-disabled="true"]):active,
+.text-action:active {
+  --muted: var(--ink-2);
+  background: var(--chip);
+}
+
+/* Unavailable buttons keep the resting key and label, and hovering or pressing changes nothing
+   (decision 1B, 2026-11-23). */
+.panel-link[aria-disabled="true"] {
+  --muted: inherit;
+  background: var(--glass-2);
+  color: var(--ink-2);
+  cursor: default;
+}
+
+.button-primary,
+.panel-add-button {
+  background: var(--ink);
+  color: var(--glass-solid);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.button-primary:hover:not(:disabled),
+.panel-add-button:hover {
+  background: color-mix(in srgb, var(--ink) 86%, var(--glass-solid));
+}
+
+/* The button rules above set their own box-shadow, which would hide the global focus ring. */
+:is(.button, .panel-link, .text-action):focus-visible {
+  box-shadow: inset 0 0 0 1px var(--edge), var(--focus);
+}
+
+:is(.button-primary, .panel-add-button):focus-visible {
+  box-shadow: var(--focus);
+}
+
+/* One prominent key per page (Apple HIG): the hidden list's 添加… is a secondary key like 编辑 beside it. */
+.panel-add-button.is-secondary {
+  background: var(--glass-2);
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+}
+
+.panel-add-button.is-secondary:hover {
+  --muted: var(--ink-2);
+  background: var(--on);
+}
+
+.panel-add-button.is-secondary:active {
+  --muted: var(--ink-2);
+  background: var(--chip);
+}
+
+.panel-add-button.is-secondary:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--edge-strong), var(--focus);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Every warning sits straight on the glow, where the wash alone is too faint, so it has an opaque base. */
+.warning {
+  padding: 10px 14px;
+  border-radius: var(--radius-key);
+  background: linear-gradient(var(--alert-wash), var(--alert-wash)), var(--glass-solid);
+  color: var(--alert-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alert-ink) 35%, transparent);
+  font-weight: 500;
+}
+
+/* ---------- Lamps ---------- */
+
+.lamp {
+  flex: none;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lamp-off);
+}
+
+.lamp.is-lit,
+.status-badge.running .lamp {
+  background: var(--signal);
+  box-shadow: 0 0 0 3px var(--signal-wash), 0 0 8px var(--signal);
+}
+
+.lamp.is-breathing {
+  animation: lamp-breathe 2.8s ease-in-out infinite;
+}
+
+@keyframes lamp-breathe {
+  50% {
+    box-shadow: 0 0 0 4px transparent, 0 0 3px var(--signal);
+    opacity: 0.72;
+  }
+}
+
+/* ---------- Panels ---------- */
+
+.overview-page,
+.software-page,
+.background-page,
+.timeline-page,
+.settings-page {
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 28px 24px;
+}
+
+.panel,
+.readout,
+.software-panel {
+  /* An inset outline instead of a border keeps frames and content where v0.3.1 had them; it covers
+     the top row, so the highlight is two rows tall (decision 2A, 2026-11-23). */
+  border: 0;
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
+  border-radius: var(--radius-panel);
+  background: var(--glass-surface);
+  box-shadow: var(--glass-shadow), inset 0 2px 0 var(--glass-hi);
+  backdrop-filter: var(--glass-filter);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 12px 18px 10px;
+}
+
+.panel-head h2,
+.software-panel-head h2,
+.settings-group h3 {
+  color: var(--ink-2);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.panel-count {
+  color: var(--muted);
+  font: 500 12px var(--font-num);
+}
+
+.panel-head .panel-count:last-child {
+  margin-left: auto;
+}
+
+.recent-panel .panel-count {
+  margin-left: auto;
+}
+
+.panel-link {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+/* Controls inside a glass panel get a stronger line on their --glass-2 key (decision 3C, 2026-11-23),
+   and so do the dialogs' secondary keys and the add dialog's search box (decision D-A, 2026-11-23). */
+:where(.panel, .software-panel, .readout) :is(.panel-link, .text-action, .button:not(.button-primary)),
+:is(.dialog, .add-software-dialog) .button:not(.button-primary),
+.add-software-search {
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+}
+
+:where(.panel, .software-panel, .readout) :is(.panel-link, .text-action, .button:not(.button-primary)):focus-visible,
+:is(.dialog, .add-software-dialog) .button:not(.button-primary):focus-visible,
+.add-software-search:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--edge-strong), var(--focus);
+}
+
+.empty-state {
+  display: grid;
+  gap: 4px;
+  padding: 28px 18px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.empty-state strong {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+/* Loading notes outside any panel sit straight on the glow, where --muted is too faint. */
+main > .empty-state,
+main > p[role="status"] {
+  color: var(--ink-2);
+}
+
+.empty-state.compact {
+  padding: 14px 4px;
+  font-size: var(--type-small);
+}
+
+/* ---------- LCD readout ---------- */
+
+.overview-page {
+  display: grid;
+  grid-template-rows: auto auto minmax(300px, 1fr);
+  gap: 16px;
+}
+
+.overview-page > .warning {
+  grid-row: auto;
+}
+
+.overview-page:not(:has(> .warning)) {
+  grid-template-rows: auto minmax(300px, 1fr);
+}
+
+/* Another day's figures wait, dimmed, for the picked day's read. */
+.overview-page.is-stale > :not(.warning),
+.background-page.is-stale > :not(.warning),
+.timeline-page.is-stale > :not(.warning) {
+  opacity: 0.45;
+  /* v0.4.8: only a read that takes a while dims the figures; a quick one swaps straight in (runSwap). */
+  transition: opacity 160ms var(--ease) 300ms;
+}
+
+.readout {
+  padding: var(--screen-inset);
+}
+
+.lcd {
+  display: grid;
+  grid-template-columns: auto minmax(150px, 1fr) minmax(150px, 1fr) minmax(200px, 1.25fr);
+  align-items: center;
+  gap: 8px 26px;
+  min-height: 208px;
+  padding: 12px 28px 12px 18px;
+  font-family: var(--font-pixel);
+}
+
+/* E-ink screen: matte paper, printed ink, no glow. */
+.lcd,
+.paper {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-screen);
+  background: var(--eink-paper);
+  color: var(--eink-ink);
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.28),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.1),
+    0 1px 0 var(--glass-hi);
+}
+
+/* Paper grain. */
+.lcd::before,
+.paper::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0'/></filter><rect width='220' height='220' filter='url(%23n)'/></svg>");
+  opacity: var(--eink-grain);
+  mix-blend-mode: var(--eink-grain-blend);
+}
+
+/* Matte finish. */
+.lcd::after,
+.paper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent 30%, rgba(0, 0, 0, 0.015));
+}
+
+.lcd > * {
+  position: relative;
+  z-index: 1;
+}
+
+.lcd-cell {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* The two readings have no note line under them; keep their labels level with 最常用's, which
+   has one (12px line + 4px gap). Dropped once 最常用 moves to its own row. */
+.readout .lcd-cell:not(.lcd-cell-most) {
+  padding-bottom: 16px;
+}
+
+.lcd-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--eink-dim);
+  font-size: 12px;
+  line-height: 12px;
+}
+
+.lcd-key {
+  width: 12px;
+  height: 6px;
+  background: var(--eink-ink);
+}
+
+/* The key is a swatch of the inner ring (.lcd-ring-active), so it takes the ring's fill. */
+.lcd-key-active {
+  background: var(--eink-mid);
+}
+
+.lcd-value {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  min-height: 72px;
+  margin-top: 6px;
+  white-space: nowrap;
+}
+
+/* The previously shown reading, laid out by the same rules and offset 2px down and right. Its text
+   comes from data-text, so the DOM holds no text nodes for it. No transition. */
+.lcd-value.lcd-ghost {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  z-index: 0;
+  color: var(--eink-ghost);
+  pointer-events: none;
+}
+
+.lcd-ghost b::before,
+.lcd-ghost small::before {
+  content: attr(data-text);
+}
+
+.lcd-value:not(.lcd-ghost) > span:not(.lcd-ghost) {
+  position: relative;
+  z-index: 1;
+}
+
+.lcd-value b {
+  font-weight: 400;
+  font-size: var(--pixel-display-size, 60px);
+  line-height: 1;
+}
+
+.lcd-value small {
+  margin-left: 4px;
+  font-size: var(--type-lcd-unit);
+  line-height: 24px;
+}
+
+.lcd-note {
+  color: var(--eink-dim);
+  font-size: 12px;
+  line-height: 12px;
+}
+
+.lcd-most {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 72px;
+  margin-top: 6px;
+}
+
+.lcd-most strong {
+  overflow: hidden;
+  font-weight: 400;
+  font-size: var(--type-lcd-unit);
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lcd-dial {
+  position: relative;
+  width: 184px;
+  height: 184px;
+  margin: 0;
+}
+
+/* Dial ink: lit segments and passed ticks are printed, everything else is a faint track. */
+.lcd-ring path {
+  fill: var(--eink-track);
+  transition: fill 300ms steps(2);
+}
+
+.lcd-ring-recorded path.is-lit {
+  fill: var(--eink-ink);
+}
+
+.lcd-ring-active path.is-lit {
+  fill: var(--eink-mid);
+}
+
+.lcd-tick {
+  stroke: var(--eink-track);
+  stroke-width: 2;
+  stroke-linecap: butt;
+}
+
+.lcd-tick.is-hour {
+  stroke-width: 3.4;
+}
+
+.lcd-tick.is-past {
+  stroke: var(--eink-mid);
+}
+
+.lcd-tick.is-hour.is-past {
+  stroke: var(--eink-ink);
+}
+
+/* Passed ticks under the pointer go half way to the track so the pointer reads as a clean triangle. */
+.lcd-tick.is-past.is-near-now {
+  stroke: color-mix(in srgb, var(--eink-mid) 50%, var(--eink-track));
+}
+
+.lcd-tick.is-hour.is-past.is-near-now {
+  stroke: color-mix(in srgb, var(--eink-ink) 50%, var(--eink-track));
+}
+
+.lcd-dial-hour {
+  fill: var(--eink-dim);
+  font-family: var(--font-pixel);
+  font-size: 12px;
+}
+
+/* The pointer sits on the tick band; a paper-coloured stroke behind its fill keeps it apart. */
+.lcd-dial-now {
+  fill: var(--eink-ink);
+  stroke: var(--eink-dial-paper);
+  stroke-width: 1.5;
+  paint-order: stroke;
+}
+
+.lcd-dial-clock {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.lcd-dial-clock span {
+  color: var(--eink-dim);
+  font-size: 12px;
+  line-height: 12px;
+}
+
+.lcd-dial-clock strong {
+  font-weight: 400;
+  font-size: var(--type-lcd-unit);
+  line-height: 24px;
+}
+
+/* ---------- Overview grid ---------- */
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  gap: 16px;
+  min-height: 0;
+}
+
+.right-rail {
+  display: grid;
+  grid-template-rows: auto minmax(140px, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+
+/* A past day has nothing running, so 当日分布 takes the whole rail. Its plate ends after its last row and
+   only grows (then scrolls) as far as the rail reaches, so a short list leaves no empty plate below. */
+.right-rail.is-past {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.right-rail.is-past .mix-plate {
+  flex: 0 1 auto;
+}
+
+.right-rail.is-past .mix-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+
+.usage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px 112px 100px;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  padding: 0 18px;
+  border-top: 1px solid var(--rule);
+}
+
+/* A past day's 4th column is the 当日活跃 duration, as wide as the 当日 column it never exceeds. */
+.usage-row.is-past {
+  grid-template-columns: minmax(0, 1fr) 128px 112px 112px;
+}
+
+.usage-row > .num {
+  text-align: right;
+  font-size: var(--type-table-number);
+  white-space: nowrap;
+}
+
+/* The rule sits under the column labels, not between them and the panel title. */
+.usage-head {
+  min-height: 30px;
+  border-top: 0;
+  border-bottom: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.usage-head span:nth-child(2),
+.usage-head span:nth-child(3),
+.usage-head.is-past span:nth-child(4) {
+  text-align: right;
+}
+
+.usage-scroll {
+  min-height: 0;
+  overflow: auto;
+}
+
+.usage-scroll .usage-row:first-child {
+  border-top: 0;
+}
+
+.usage-scroll .usage-row:hover,
+.background-row:hover {
+  --muted: var(--ink-2);
+  background: var(--chip);
+}
+
+.software-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.software-cell > span {
+  display: grid;
+  min-width: 0;
+}
+
+.software-cell strong {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.software-cell small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--type-small);
+  white-space: nowrap;
+}
+
+.status-badge.running {
+  color: var(--ink);
+}
+
+.software-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-key);
+}
+
+.software-icon-sm {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-key);
+}
+
+.software-icon-md {
+  width: 32px;
+  height: 32px;
+}
+
+.software-icon-lg {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+}
+
+/* Light glass can swallow white icons, so a loaded icon gets a hairline that follows its own alpha (and a
+   faint lift); transparent margins stay glass. Set on the span so the e-ink .lcd img filter still applies. */
+:root[data-theme="light"] .software-icon:has(img:not([hidden])) {
+  filter: drop-shadow(0 0 0.5px rgba(20, 30, 60, 0.5)) drop-shadow(0 1px 1px rgba(20, 30, 60, 0.14));
+}
+
+.software-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.default-mark {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  /* No --muted text inside today; the chip contrast guard (trade-off 26) still asks for it. */
+  --muted: var(--ink-2);
+  background: var(--chip);
+  color: var(--ink-2);
+  font: 500 14px var(--font-num);
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+  border-radius: inherit;
+}
+
+/* Software identity colours; the distribution plate is where they appear today. */
+.mix-plate {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0 14px 14px;
+  padding: 12px 12px 6px;
+  border-radius: var(--radius-key);
+  background: var(--glass-2);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+/* Plan trade-off 1: dark --muted is too faint on --glass-2 sub-plates. */
+:root[data-theme="dark"] :is(.mix-plate, .ach-plate.is-reached) {
+  --muted: var(--ink-2);
+}
+
+/* Segments of one height; the end segments carry the rounding. In the dark theme each glows in its own
+   colour (v0.4.9 brings back the v0.4.0 glow). The segments line up to the device pixel either way; a
+   bright warm segment only looks a touch higher than a dim blue one on a dark ground. */
+.mix-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  border-radius: var(--radius-tag);
+  background: var(--chip);
+}
+
+.mix-segment {
+  min-width: 2px;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--mix-color) var(--mix-glow), transparent);
+}
+
+.mix-segment:first-child {
+  border-top-left-radius: var(--radius-tag);
+  border-bottom-left-radius: var(--radius-tag);
+}
+
+.mix-segment:last-child {
+  border-top-right-radius: var(--radius-tag);
+  border-bottom-right-radius: var(--radius-tag);
+}
+
+/* Dark theme (--mix-shift: 1): on the dark ground the bright red (--mix-2) and yellow (--mix-5) segments
+   read a hair higher than the others, though every segment covers the same device pixels. Half a physical
+   pixel down evens that out by eye (v0.4.9); --mix-nudge is half a physical pixel at each common scale. */
+.mix-bar {
+  --mix-nudge: 0.5px;
+}
+
+@media (resolution: 1.25dppx) {
+  .mix-bar { --mix-nudge: 0.4px; }
+}
+@media (resolution: 1.5dppx) {
+  .mix-bar { --mix-nudge: 0.3333px; }
+}
+@media (resolution: 1.75dppx) {
+  .mix-bar { --mix-nudge: 0.2857px; }
+}
+@media (resolution: 2dppx) {
+  .mix-bar { --mix-nudge: 0.25px; }
+}
+
+.mix-segment:is([data-mix="2"], [data-mix="5"]) {
+  transform: translateY(calc(var(--mix-nudge) * var(--mix-shift)));
+}
+
+.mix-scroll {
+  max-height: calc(28px * 5);
+  margin-top: 8px;
+  overflow: auto;
+}
+
+.mix-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 48px;
+  white-space: nowrap;
+  align-items: center;
+  /* 8px, not 9px: the hairline before 小时 widened the duration column, and at the 1180px minimum window the name
+     column would lose the last letters of 「Visual Studio Code」. */
+  gap: 8px;
+  min-height: 28px;
+  font-size: var(--type-small);
+}
+
+.mix-row i {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-tag);
+}
+
+.mix-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mix-row strong {
+  color: var(--muted);
+  font-weight: 400;
+  text-align: right;
+}
+
+.recent-scroll {
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 6px;
+}
+
+.recent-item {
+  display: grid;
+  grid-template-columns: 8px 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-top: 1px solid var(--rule);
+}
+
+.recent-item strong {
+  overflow: hidden;
+  font-weight: 500;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-item .num {
+  font-size: 14px;
+}
+
+/* ---------- Unavailable tooltip ---------- */
+
+.unavailable-tooltip {
+  position: relative;
+  display: inline-flex;
+}
+
+.unavailable-tooltip-bubble {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  padding: 5px 9px;
+  border-radius: var(--radius-key);
+  background: var(--ink);
+  color: var(--glass-solid);
+  font-size: 12px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  box-shadow: 0 4px 12px var(--shade-deep);
+  pointer-events: none;
+}
+
+.page-header {
+  position: relative;
+  z-index: 3;
+}
+
+/* ---------- Software page ---------- */
+
+.software-page {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+  container-type: inline-size;
+}
+
+.software-page:not(:has(> .warning)) {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.software-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  grid-template-rows: minmax(220px, 1.1fr) minmax(260px, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+
+/* 特别关注 spans the full width; 隐藏 and 已发现 share the row below. */
+.software-managed-column {
+  display: contents;
+}
+
+.software-panel-focused {
+  grid-column: 1 / -1;
+}
+
+.software-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.software-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 12px 14px 10px 18px;
+}
+
+/* The title and its ? help sit together; the actions keep their margin-left: auto. */
+.software-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.software-panel-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.panel-add-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: var(--radius-key);
+  font-size: var(--type-small);
+}
+
+.text-action {
+  height: 30px;
+}
+
+.software-panel.is-editing .text-action {
+  --muted: var(--ink-2);
+  background: var(--on);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+}
+
+.software-panel.is-editing .text-action:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--edge-strong), var(--focus);
+}
+
+.software-table-scroll,
+.hidden-software-scroll,
+.discovered-scroll {
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Each of these scrollers ends its panel, so whenever it fills the panel it reaches the 16px bottom curve,
+   where the last row's hover fill and the scrollbar would show square corners (in forced colours the
+   scrollbar is a bordered Canvas box that also covers the outline). Clip it to the inner edge of the panel's
+   outline and its curve; clip-path changes no box. A short list ends mid-panel and takes the same clip: its
+   last row's hover fill rounds off and the 后台 table's last rule goes, so it ends like the other lists. The
+   top stays open (-1px), so a first row's line at a fractional y is not cut. */
+:is(.usage-scroll, .recent-scroll, .software-table-scroll, .hidden-software-scroll, .discovered-scroll),
+.ach-coming:last-child .ach-coming-list {
+  clip-path: inset(-1px 1px 1px round 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px));
+}
+
+/* Focus drops the clip, so the usual outward ring shows whole: an inner ring would sit under the sticky
+   heads and be cut by the curve. The name list has no tabIndex but takes focus as a scroller with nothing
+   focusable inside. Of the focusable contents only the 后台 table's sort buttons reach the clip: flush with
+   the sides, their 2px inset ring would be halved. The 特别关注 help and remove buttons sit well inside it.
+   The square corners show again only while focused. */
+:is(.usage-scroll, .recent-scroll, .software-table-scroll, .hidden-software-scroll, .discovered-scroll):focus-visible,
+.usage-scroll:has(:focus-visible),
+.ach-coming:last-child .ach-coming-list:focus-visible {
+  clip-path: none;
+}
+
+.focused-table {
+  min-width: 100%;
+  width: min-content;
+  display: grid;
+  grid-template-columns: 26px minmax(160px, 1.6fr) repeat(6, minmax(max-content, 1fr)) minmax(92px, auto);
+  column-gap: 10px;
+}
+
+.focused-table-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 0 16px 0 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.focused-table-row > span:not(.software-remove-slot):not(.active-column-head) {
+  white-space: nowrap;
+  font-family: var(--font-num);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.focused-table-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-height: 32px;
+  background: var(--head-fill), var(--head-solid);
+  color: var(--muted);
+  font-size: 12px;
+  /* A sticky, opaque head paints over the panel's inset outline, so it redraws the edge (decision 2A); that
+     shows while its scroller is focused, otherwise the scroller's side clip lets the outline through. The
+     raised-key lines follow. */
+  box-shadow: inset 1px 0 0 var(--edge), inset -1px 0 0 var(--edge), inset 0 1px 0 var(--head-hi),
+    inset 0 -1px 0 var(--head-rule);
+}
+
+/* The key's own bottom hairline stands in for the first row's top rule. */
+.focused-table-head + .focused-table-row {
+  border-top-color: transparent;
+}
+
+.focused-table-head > span:not(.software-remove-slot) {
+  font-family: var(--font-ui) !important;
+}
+
+.focused-table-head > span:nth-child(2) {
+  text-align: left !important;
+}
+
+.active-column-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.software-remove-slot {
+  display: grid;
+  place-items: center;
+  width: 26px;
+}
+
+.software-remove-button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--alert-wash);
+  color: var(--alert-ink);
+  font-size: 15px;
+  line-height: 1;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alert-ink) 45%, transparent);
+}
+
+.software-remove-button:focus-visible {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alert-ink) 45%, transparent), var(--focus);
+}
+
+.hidden-software-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 18px 0 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.software-mark {
+  padding: 1px 7px;
+  border-radius: var(--radius-tag);
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+  color: var(--muted);
+}
+
+.software-mark-focused {
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+}
+
+.discovered-search-wrap,
+.add-software-search-wrap {
+  padding: 0 14px 12px;
+}
+
+.discovered-search,
+.add-software-search {
+  --muted: var(--ink-2);
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 34px;
+  border: 0;
+  border-radius: var(--radius-key);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238c8980' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E")
+      11px 50% / 16px no-repeat,
+    var(--chip);
+}
+
+/* The add dialog's search box takes the in-panel line instead (decision D-A). */
+.discovered-search {
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+.discovered-search::placeholder,
+.add-software-search::placeholder {
+  color: var(--ink-2);
+}
+
+.discovered-search:focus-visible {
+  box-shadow: var(--focus);
+}
+
+.discovered-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 48px;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto 84px;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.discovered-copy,
+.add-software-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.discovered-copy strong,
+.add-software-copy strong {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discovered-copy small,
+.add-software-copy small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+mark {
+  border-radius: var(--radius-tag);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: inherit;
+  box-shadow: 0 1px 0 var(--accent);
+}
+
+.discovered-last-opened,
+.add-software-last-opened {
+  color: var(--muted);
+  font: 500 var(--type-small) var(--font-num);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.software-empty {
+  display: grid;
+  place-content: center;
+  gap: 6px;
+  min-height: 140px;
+  padding: 20px 28px 28px;
+  text-align: center;
+}
+
+.software-empty h3 {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.active-help {
+  position: relative;
+  display: inline-flex;
+}
+
+/* Beside a panel title the ? sits 6px away, as beside 隐藏软件列表. */
+.panel-head h2 + .active-help {
+  margin-left: -4px;
+}
+
+.active-help-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--glass-2);
+  color: var(--ink-2);
+  font: 500 var(--type-label) var(--font-num);
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+}
+
+/* Apple's 28px pointer target around the 16px key, invisible, so the key itself keeps its size. */
+.active-help-button::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+}
+
+.active-help-button:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--edge-strong), var(--focus);
+}
+
+/* Rendered on document.body with position: fixed; see ActiveTimeHelpPopover. */
+.active-help-popover {
+  z-index: 50;
+  display: grid;
+  gap: 6px;
+  width: min(280px, calc(100vw - 16px));
+  padding: 14px 16px;
+  border-radius: var(--radius-key);
+  background: var(--glass-solid);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--type-small);
+  letter-spacing: 0;
+  text-align: left;
+  box-shadow: 0 0 0 1px var(--edge-strong), 0 12px 30px -8px var(--shade-deep);
+}
+
+.active-help-popover p {
+  color: var(--muted);
+}
+
+@container (max-width: 760px) {
+  .software-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: minmax(240px, auto);
+  }
+
+  .software-panel {
+    max-height: 520px;
+  }
+}
+
+/* ---------- Dialogs ---------- */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--base) 55%, var(--modal-scrim));
+  backdrop-filter: blur(2px);
+  animation: backdrop-in calc(220ms * var(--motion-scale)) var(--ease);
+}
+
+.dialog,
+.add-software-dialog {
+  border-radius: var(--radius-dialog);
+  background: var(--glass-solid);
+  box-shadow:
+    0 0 0 1px var(--edge-strong),
+    0 24px 60px -16px rgba(0, 0, 0, 0.5);
+  animation: dialog-in calc(320ms * var(--motion-scale)) var(--ease);
+}
+
+.close-dialog {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  width: min(440px, 100%);
+  padding: 24px;
+}
+
+.dialog-mark {
+  margin-bottom: 6px;
+}
+
+.close-dialog h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.close-dialog p:not(.dialog-error) {
+  color: var(--ink-2);
+}
+
+.dialog-error {
+  color: var(--alert-ink);
+  font-size: var(--type-small);
+  font-weight: 500;
+}
+
+.dialog-actions,
+.add-software-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+  margin-top: 12px;
+}
+
+.add-software-dialog {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  width: min(620px, 100%);
+  height: min(640px, calc(100vh - 48px));
+}
+
+.add-software-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 16px 14px 20px;
+}
+
+.add-software-head h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.add-software-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-key);
+  background: transparent;
+  color: var(--muted);
+}
+
+.add-software-close:hover {
+  --muted: var(--ink-2);
+  background: var(--chip);
+}
+
+.add-software-results {
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--rule);
+}
+
+.add-software-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto 84px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px 0 20px;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: transparent;
+  text-align: left;
+}
+
+.add-software-row:hover:not(.is-disabled) {
+  --muted: var(--ink-2);
+  background: var(--chip);
+}
+
+.add-software-row.is-selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 3px 0 0 -1px var(--accent);
+}
+
+.add-software-row.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.add-software-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px 16px 20px;
+  border-top: 1px solid var(--rule);
+}
+
+.add-software-footer .add-software-actions {
+  width: auto;
+  margin: 0;
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+}
+
+/* v0.4.8: a leaving dialog or popover is a copy (motion.ts) that plays only its exit. */
+[data-exit-ghost],
+[data-exit-ghost] * {
+  animation: none !important;
+}
+
+/* v0.4.8 swaps (motion.ts runSwap): another page, day or range dissolves into the one on screen. Only the
+   page content and the header take part; the sidebar shows its new state at once (its key glides by
+   itself), and the rest of the window does not move. 动画速度 scales every v0.4.8 duration through
+   --motion-scale: 快 0.6, 中 1, 慢 1.5. */
+:root {
+  --motion-scale: 1;
+  --swap-duration: calc(400ms * var(--motion-scale));
+  /* An even curve: --ease (ease-out-expo) spends most of its change in the first third, which made a
+     dissolve too quick to see. */
+  --swap-ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+:root[data-speed="fast"] {
+  --motion-scale: 0.6;
+}
+
+:root[data-speed="slow"] {
+  --motion-scale: 1.5;
+}
+
+.sidebar {
+  view-transition-name: gst-sidebar;
+}
+
+.page-header {
+  view-transition-name: gst-header;
+}
+
+.workspace > main {
+  view-transition-name: gst-page;
+}
+
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-new(gst-sidebar) {
+  animation: none;
+}
+
+::view-transition-old(gst-sidebar) {
+  display: none;
+}
+
+::view-transition-group(*) {
+  animation-duration: var(--swap-duration);
+  animation-timing-function: var(--swap-ease);
+}
+
+::view-transition-old(gst-page),
+::view-transition-old(gst-header) {
+  animation: swap-out var(--swap-duration) var(--swap-ease) both;
+}
+
+::view-transition-new(gst-page),
+::view-transition-new(gst-header) {
+  animation: swap-in var(--swap-duration) var(--swap-ease) both;
+}
+
+@keyframes swap-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes swap-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- Settings ---------- */
+
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-readout {
+  display: grid;
+  flex: 0.65 0 auto;
+  padding: var(--screen-inset);
+}
+
+.settings-lcd {
+  grid-template-columns: auto 1.15fr 1fr 1fr;
+  gap: 18px;
+  min-height: 90px;
+  padding: 16px 28px;
+}
+
+/* Centred on the screen (v0.4.9): no overview padding under the cells, which only levels them with 最常用's note. */
+.settings-readout .lcd-cell:not(.lcd-cell-most) {
+  gap: 10px;
+  padding-bottom: 0;
+}
+
+.settings-lcd .lcd-label {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 15px;
+}
+
+.settings-lcd p {
+  font-size: 34px;
+  line-height: 1.1;
+}
+
+/* A reading's unit (天, MB) in the interface font beside the pixel figure. */
+.settings-lcd p small {
+  margin-left: 5px;
+  color: var(--eink-dim);
+  font: 17px var(--font-ui);
+}
+
+/* The project's line (v0.4.7) at the screen's right end: the promise one step larger than its details. */
+.settings-lcd .settings-slogan {
+  display: grid;
+  justify-items: end;
+  align-self: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--eink-ink);
+  font-size: 15px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  text-align: right;
+}
+
+.settings-slogan strong {
+  font-size: 17px;
+  font-weight: 400;
+}
+
+.settings-group {
+  flex: 1 0 auto;
+  justify-content: center;
+  padding: 6px 0;
+}
+
+.settings-group h3 {
+  padding: 12px 20px 8px;
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 8px 20px;
+  border-top: 1px solid var(--rule);
+}
+
+.settings-group h3 + .settings-row {
+  border-top: 0;
+}
+
+.settings-row-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-key);
+  background: var(--chip);
+  --muted: var(--ink-2);
+  color: var(--ink-2);
+}
+
+.settings-row-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-row-copy strong {
+  font-weight: 500;
+}
+
+/* A title with its ? popover (接收测试版): the ? sits 6px after the title. */
+.settings-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-row-control {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-row-control .segmented[aria-labelledby="start-page-setting-title"] {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(60px, 1fr));
+  row-gap: 4px;
+}
+
+.settings-status {
+  min-width: 5em;
+  color: var(--muted);
+  font-size: var(--type-small);
+  text-align: right;
+}
+
+.settings-status.is-on {
+  color: var(--ink);
+}
+
+/* A three-dimensional slide switch (user pick 2026-11-23: V1 凹槽 + 圆钮, pale outline L1, ball knob S1):
+   a recessed --chip track (the accent when on) with an inset well and a 1px rim, pale --edge-strong when
+   off, and a 22px ball knob lit from the top left that lifts off the track and stretches while pressed.
+   Theme values are the --tg-* tokens; the --toggle-* properties carry the state, so hover and press only
+   swap custom properties and the plain forced-colors rules below still win. */
+.toggle {
+  --toggle-rim: var(--tg-rim-off);
+  --toggle-well: var(--tg-well-off);
+  --toggle-ring: var(--tg-knob-rim);
+  --toggle-lift: var(--tg-lift);
+  position: relative;
+  width: 52px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--chip);
+  background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.06));
+  box-shadow: inset 0 0 0 1px var(--toggle-rim), var(--toggle-well);
+  transition: background-color 220ms ease-out, box-shadow 220ms ease-out;
+}
+
+.toggle.is-on {
+  --toggle-fill: var(--accent);
+  --toggle-rim: var(--tg-rim-on);
+  --toggle-well: var(--tg-well-on);
+  --toggle-ring: var(--tg-knob-rim-on);
+  background-color: var(--toggle-fill);
+}
+
+.toggle:not(.is-on):hover:not(:disabled) {
+  --toggle-rim: var(--tg-rim-off-hover);
+}
+
+.toggle.is-on:hover:not(:disabled) {
+  --toggle-fill: color-mix(in srgb, var(--accent) 90%, #fff);
+}
+
+.toggle:hover:not(:disabled) {
+  --toggle-lift: var(--tg-lift-hover);
+}
+
+.toggle:active:not(:disabled) {
+  --toggle-lift: var(--tg-lift-press);
+}
+
+/* The track's own shadow outranks the global focus ring, so the ring is added back here. */
+.toggle:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--toggle-rim), var(--toggle-well), var(--focus);
+}
+
+.toggle-knob {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--tg-knob);
+  box-shadow: 0 0 0 1px var(--toggle-ring), var(--toggle-lift);
+  transition:
+    transform 240ms cubic-bezier(0.3, 1.5, 0.5, 1),
+    width 150ms cubic-bezier(0.2, 0.8, 0.3, 1),
+    box-shadow 150ms ease-out;
+}
+
+/* Specular hotspot, lit from the top left like the knob's shading. */
+.toggle-knob::after {
+  content: "";
+  position: absolute;
+  top: 14%;
+  left: 17%;
+  width: 36%;
+  height: 28%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 50%, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.6) 40%, rgba(255, 255, 255, 0) 72%);
+  pointer-events: none;
+}
+
+.toggle.is-on .toggle-knob {
+  transform: translateX(24px);
+}
+
+/* A press flattens the knob onto the track and stretches it toward its travel direction; the on knob
+   moves 4px left so its right end stays at 49px. */
+.toggle:active:not(:disabled) .toggle-knob {
+  width: 26px;
+}
+
+.toggle.is-on:active:not(:disabled) .toggle-knob {
+  transform: translateX(20px);
+}
+
+.toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.segmented {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-key);
+  background: var(--chip);
+  --muted: var(--ink-2);
+}
+
+.segmented-option {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-key);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--type-small);
+  transition: background-color 160ms var(--ease), color 160ms var(--ease);
+}
+
+.segmented-option:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+/* The options sit 2px apart, so lift the focused one or a later selected sibling covers its ring. */
+.segmented-option:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+.segmented-option.is-selected {
+  background: var(--on);
+  --muted: var(--ink-2);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+/* The selected option's line outranks the global focus ring, so the ring is added back here. */
+.segmented-option.is-selected:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--edge), var(--focus);
+}
+
+.segmented-option:disabled {
+  cursor: default;
+}
+
+/* 主题色 swatches and 墨水屏配色 chips (v0.4.4): the chosen one has a 2px --ink ring 2px out; keyboard focus
+   adds the --focus ring outside it. */
+.swatches,
+.eink-chips {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.swatch {
+  --swatch-fill: var(--swatch-light);
+  --swatch-rim: rgba(20, 30, 60, 0.16);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--swatch-fill);
+  box-shadow: inset 0 0 0 1px var(--swatch-rim);
+}
+
+:root[data-theme="dark"] .swatch {
+  --swatch-fill: var(--swatch-dark);
+  --swatch-rim: rgba(255, 255, 255, 0.14);
+}
+
+.swatch svg {
+  display: block;
+}
+
+.lcd-chip {
+  width: 36px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--eink-paper);
+  color: var(--eink-ink);
+  font-family: var(--font-pixel);
+  font-size: 12px;
+  line-height: 22px;
+  text-align: center;
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+}
+
+:is(.swatch, .lcd-chip).is-selected {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.swatch:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--swatch-rim), var(--focus);
+}
+
+.lcd-chip:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--edge-strong), var(--focus);
+}
+
+/* The ring sits where --focus would, so the focus ring moves outside it. */
+.swatch.is-selected:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--swatch-rim), 0 0 0 6px var(--glass-solid), 0 0 0 8px var(--accent);
+}
+
+.lcd-chip.is-selected:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--edge-strong), 0 0 0 6px var(--glass-solid), 0 0 0 8px var(--accent);
+}
+
+:is(.swatch, .lcd-chip):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 选择备份… while the backup is picked and checked: dimmed like an unavailable key, still focusable. */
+.settings-row .button[aria-busy="true"] {
+  --muted: inherit;
+  background: var(--glass-2);
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.settings-privacy p {
+  padding: 4px 20px 14px;
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+
+/* ---------- Responsive ---------- */
+
+@media (resolution: 1.25dppx) {
+  .lcd { --pixel-display-size: 57.6px; } /* six physical pixels per font pixel */
+}
+@media (resolution: 1.5dppx) {
+  .lcd { --pixel-display-size: 64px; } /* eight physical pixels per font pixel */
+}
+
+@media (max-width: 1320px) {
+  .overview-page .lcd {
+    grid-template-columns: auto minmax(140px, 1fr) minmax(140px, 1fr);
+    row-gap: 16px;
+  }
+
+  .readout .lcd-cell:not(.lcd-cell-most) {
+    padding-bottom: 0;
+  }
+
+  .lcd-cell-most {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 16px;
+    padding-top: 14px;
+    border-top: 1px dashed color-mix(in srgb, var(--eink-dim) 45%, transparent);
+  }
+
+  .lcd-dial {
+    grid-row: 1 / span 2;
+  }
+
+  .lcd-most {
+    min-height: 24px;
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 1200px) {
+  .app-shell {
+    grid-template-columns: 208px minmax(0, 1fr);
+  }
+
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+
+  .usage-row {
+    grid-template-columns: minmax(0, 1fr) 120px 104px 92px;
+    gap: 10px;
+  }
+
+  .usage-row.is-past {
+    grid-template-columns: minmax(0, 1fr) 120px 104px 104px;
+  }
+
+  .focused-table,
+  .focused-table-row {
+    column-gap: 6px;
+  }
+
+  .mix-scroll {
+    max-height: calc(28px * 4);
+  }
+}
+
+@media (max-width: 900px) {
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .right-rail {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto;
+  }
+
+  /* Stacked under the table, the lone 当日分布 spans the width and keeps its usual list height. */
+  .right-rail.is-past {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+
+  .right-rail.is-past .mix-scroll {
+    max-height: calc(28px * 5);
+  }
+}
+
+/* Scroll edges (Apple HIG scroll edge effect): a list that continues past its top or bottom edge fades out over
+   16px there instead of being cut hard. The fade follows each list's own scroll position, so a list that fits
+   has none, and it is gone at the end the list has reached. The 后台 table keeps a sticky head, so it fades only
+   at the bottom; keyboard focus drops the fade so the focus ring stays whole. The pages that scroll as a whole
+   (统计, 成就, 设置) fade only at the top, under the page title; their bottom is the window's own edge. */
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-edge-fade {
+  0% { --fade-top: 0px; --fade-bottom: 16px; }
+  10% { --fade-top: 16px; }
+  90% { --fade-bottom: 16px; }
+  100% { --fade-top: 16px; --fade-bottom: 0px; }
+}
+
+@keyframes scroll-edge-fade-top {
+  0% { --fade-top: 0px; }
+  10% { --fade-top: 16px; }
+  100% { --fade-top: 16px; }
+}
+
+@keyframes scroll-edge-fade-bottom {
+  0% { --fade-bottom: 16px; }
+  90% { --fade-bottom: 16px; }
+  100% { --fade-bottom: 0px; }
+}
+
+@supports (animation-timeline: scroll()) {
+  .usage-scroll,
+  .mix-scroll,
+  .recent-scroll,
+  .discovered-scroll,
+  .ach-coming-list,
+  .poster-list,
+  .add-software-results,
+  .ach-tier-list {
+    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+    animation: scroll-edge-fade linear both;
+    animation-timeline: scroll(self);
+  }
+
+  .usage-scroll:has(.background-table) {
+    animation-name: scroll-edge-fade-bottom;
+  }
+
+  .stats-page,
+  .achievements-page,
+  .settings-page {
+    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top));
+    animation: scroll-edge-fade-top linear both;
+    animation-timeline: scroll(self);
+  }
+
+  .usage-scroll:focus-visible,
+  .mix-scroll:focus-visible,
+  .recent-scroll:focus-visible,
+  .discovered-scroll:focus-visible,
+  .ach-coming-list:focus-visible,
+  .poster-list:focus-visible,
+  .add-software-results:focus-visible,
+  .ach-tier-list:focus-visible,
+  .stats-page:focus-visible,
+  .achievements-page:focus-visible,
+  .settings-page:focus-visible {
+    mask-image: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .usage-scroll,
+  .mix-scroll,
+  .recent-scroll,
+  .discovered-scroll,
+  .ach-coming-list,
+  .poster-list,
+  .add-software-results,
+  .stats-page,
+  .achievements-page,
+  .settings-page {
+    mask-image: none;
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  /* Switches: no press stretch and no overshoot. */
+  .toggle-knob {
+    transition-timing-function: var(--ease);
+  }
+
+  .toggle:active:not(:disabled) .toggle-knob {
+    width: 22px;
+  }
+
+  .toggle.is-on:active:not(:disabled) .toggle-knob {
+    transform: translateX(24px);
+  }
+}
+
+/* 减少动画 (v0.4.4): the same rules as the media block above, for data-motion="reduced". CSS cannot OR a
+   media query with a selector; a parity test keeps the two blocks identical. */
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Switches: no press stretch and no overshoot. */
+:root[data-motion="reduced"] .toggle-knob {
+  transition-timing-function: var(--ease);
+}
+
+:root[data-motion="reduced"] .toggle:active:not(:disabled) .toggle-knob {
+  width: 22px;
+}
+
+:root[data-motion="reduced"] .toggle.is-on:active:not(:disabled) .toggle-knob {
+  transform: translateX(24px);
+}
+
+/* Contrast themes: system colours only; glow and screen texture go, focus uses an outline. */
+@media (forced-colors: active) {
+  body {
+    background: Canvas;
+  }
+
+  /* A dialog's primary key (保存图片, 导入, 最小化到后台) stays marked apart from 取消, as its fill does.
+     Not adjusted, or the forced text backplate (Canvas) would hide the HighlightText label. */
+  .dialog .button-primary:not(:disabled) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+
+  .dialog .button-primary:not(:disabled):focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+
+  .sidebar,
+  .panel,
+  .readout,
+  .software-panel,
+  .lcd,
+  .paper,
+  .dialog,
+  .add-software-dialog {
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .dialog,
+  .add-software-dialog {
+    border: 1px solid CanvasText;
+  }
+
+  /* Glass panels, the floating sidebar and the e-ink screens draw an inset outline, so neither the readout's
+     height nor any content moves. */
+  .sidebar,
+  .panel,
+  .readout,
+  .software-panel,
+  .lcd,
+  .paper {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  /* The opaque sticky heads cover that outline and forced colours drop the shadow that redraws it,
+     so their ends draw the edge as a border instead. While neither their scroller nor a sort button in it is
+     focused, its side clip (outside this block) trims that border and the outline itself shows; focus drops
+     the clip, and these borders redraw the panel edge. */
+  .focused-table-head {
+    border-inline: 1px solid CanvasText;
+  }
+
+  .background-table th:first-child {
+    border-left: 1px solid CanvasText;
+  }
+
+  .background-table th:last-child {
+    border-right: 1px solid CanvasText;
+  }
+
+  /* Reached milestone plates draw their lines with box-shadow, which forced colours drop, while unlit
+     plates keep their dashed inset outline (in CanvasText); solid inset outlines keep the reached ones framed
+     without moving them. */
+  .ach-plate.is-reached {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .ach-plate.is-reached.is-ultimate {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .lcd::before,
+  .lcd::after,
+  .paper::before,
+  .paper::after,
+  .lcd-value.lcd-ghost {
+    display: none;
+  }
+
+  /* SVG fill and stroke are not forced, so the dial's theme inks (near-black in the light theme) would
+     vanish on a dark Canvas. Inside the dial the ink tokens become system colours, so every dial rule draws
+     in them: passed ticks, hour numbers, the midnight mark and the pointer in CanvasText, the pointer's halo
+     in Canvas, and the ticks under the pointer half way between CanvasText and the GrayText track. */
+  .lcd-dial {
+    --eink-ink: CanvasText;
+    --eink-mid: CanvasText;
+    --eink-dim: CanvasText;
+    --eink-track: GrayText;
+    --eink-dial-paper: Canvas;
+  }
+
+  /* Unlit segments become a hollow track, so they stay apart from lit ones in any contrast palette. */
+  .lcd-ring path {
+    fill: Canvas;
+    stroke: GrayText;
+    stroke-width: 1;
+  }
+
+  .lcd-ring-recorded path.is-lit,
+  .lcd-ring-active path.is-lit {
+    stroke: CanvasText;
+  }
+
+  /* The legend keys are fills, which forced colours would drop; same 12x6 boxes. Both rings turn
+     CanvasText here, so the 今日活跃 key becomes a stripe to keep the two keys apart. */
+  .lcd-key {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .lcd-key-active {
+    background: repeating-linear-gradient(90deg, CanvasText 0 2px, transparent 2px 3px);
+  }
+
+  /* Forced colours leave filter as authored, so the light theme's navy icon hairline goes; same selector,
+     later in the sheet. */
+  :root[data-theme="light"] .software-icon:has(img:not([hidden])) {
+    filter: none;
+  }
+
+  /* 今日分布: the segments and the swatches are each app's identity colour, the only link between the bar
+     and its list, so they keep it, framed in CanvasText so any colour stays visible on Canvas. */
+  .mix-segment,
+  .mix-row i {
+    forced-color-adjust: none;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .mix-segment {
+    box-shadow: none;
+  }
+
+  /* Buttons and the round keys are drawn as a fill with an inset-shadow edge (or, for 添加, a solid fill),
+     which forced colours remove; an inset outline (as on the toggle) keeps them visible without changing
+     their box, and follows the round keys' curve. :focus-visible below wins. */
+  :is(.button, .panel-link, .text-action, .panel-add-button, .active-help-button, .software-remove-button) {
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+
+  /* The search boxes and the 特别关注 / 已隐藏 tags draw their only edge with box-shadow on border 0; the same
+     inset outline keeps them boxed without a size change. :focus-visible below wins on the search boxes. */
+  .discovered-search,
+  .add-software-search,
+  .software-mark {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  /* An unavailable button's edge matches its GrayText label; an aria-disabled one can still take focus. */
+  :is(.button, .panel-link, .text-action, .panel-add-button):is(:disabled, [aria-disabled="true"]):not(:focus-visible) {
+    outline-color: GrayText;
+  }
+
+  /* The panel-end scrollers keep the plain clip and focus rules (outside this block). A name list above the
+     last one sits mid-panel, where only its bordered scrollbar's sides would cover the outline: keep it off
+     them, except while focused, so its 2px Highlight ring shows whole. */
+  .ach-coming:not(:last-child) .ach-coming-list:not(:focus-visible) {
+    clip-path: inset(-1px 1px);
+  }
+
+  /* A switched-off toggle is drawn only with shadows and fills, which forced colours remove. An inset
+     outline keeps the track visible without changing its box; :focus-visible below still wins. The
+     well gradient and shadows go explicitly, since the switched-on track opts out of forced colours. */
+  .toggle {
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+    background-image: none;
+    box-shadow: none;
+  }
+
+  /* The knob keeps its own colours to stay visible, so its ball shading, lift and hotspot go here. */
+  .toggle-knob {
+    forced-color-adjust: none;
+    background: ButtonText;
+    box-shadow: none;
+  }
+
+  .toggle-knob::after {
+    display: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  /* The raised key's shadows go by themselves; its sheen is a gradient. Same selectors as the rule that
+     paints it, so this later rule wins. */
+  .nav-key:not([aria-disabled="true"]),
+  .nav-key.is-active {
+    background-image: none;
+  }
+
+  .nav-key.is-active,
+  .segmented-option.is-selected {
+    outline: 1px solid Highlight;
+  }
+
+  /* Focus must stay stronger than the selected marker above, which outranks plain :focus-visible. */
+  :is(.nav-key.is-active, .segmented-option.is-selected):focus-visible {
+    outline-width: 2px;
+    outline-offset: 2px;
+  }
+
+  .toggle.is-on {
+    forced-color-adjust: none;
+    background: Highlight;
+    box-shadow: none;
+  }
+
+  /* The switched-on track keeps its own colours, so drop the glass focus ring under the outline. */
+  .toggle.is-on:focus-visible {
+    box-shadow: none;
+  }
+
+  /* forced-color-adjust is inherited, so the knob needs the theme's own pair colour to stay visible. */
+  .toggle.is-on .toggle-knob {
+    background: HighlightText;
+  }
+
+  /* A swatch or chip is its colour, so it keeps it; the chosen one is ringed in system colours. */
+  .swatch,
+  .lcd-chip {
+    forced-color-adjust: none;
+  }
+
+  /* The chosen one is ringed in Highlight like every other chosen option; focus is a second Highlight ring
+     outside it, so a focused choice still differs from an unfocused one. */
+  :is(.swatch, .lcd-chip).is-selected {
+    outline-color: Highlight;
+  }
+
+  :is(.swatch, .lcd-chip):focus-visible {
+    outline: none;
+  }
+
+  :is(.swatch, .lcd-chip).is-selected:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .swatch:focus-visible,
+  .swatch.is-selected:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--swatch-rim), 0 0 0 6px Canvas, 0 0 0 8px Highlight;
+  }
+
+  .lcd-chip:focus-visible,
+  .lcd-chip.is-selected:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--edge-strong), 0 0 0 6px Canvas, 0 0 0 8px Highlight;
+  }
+}
+
+/* 后台运行, tray icons included (v0.4.9): a signal ring, live but out of sight. */
+.status-badge.background .lamp {
+  background: var(--signal-wash);
+  box-shadow: inset 0 0 0 2px var(--signal-ink);
+}
+
+/* Contrast themes: the lamps are fills and shadows, which forced colours remove, and in the usage list a
+   lamp is the only mark of an app's state. They keep their own paint in system colours, still apart:
+   off a GrayText dot, a window (and recording) a Highlight dot, background a Highlight ring. Here, after
+   the background rule above; paint only, the breathing stops. */
+@media (forced-colors: active) {
+  .lamp {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
+  .lamp.is-lit,
+  .status-badge.running .lamp {
+    background: Highlight;
+    box-shadow: none;
+    animation: none;
+  }
+
+  .status-badge.background .lamp {
+    background: Canvas;
+    box-shadow: inset 0 0 0 2px Highlight;
+  }
+}
+
+.background-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.background-page > .table-panel {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The summary is one e-ink strip (an .lcd screen) of six pixel readings (four on a past day), split by the
+   heatmap's dotted ink rules. Border colours are forced in contrast themes, so the rules turn CanvasText on
+   their own. The screen is 108px tall (v0.4.2 加高屏幕), so the 36px digits keep their size at every width. */
+.background-summary {
+  --background-reading-size: 36px;
+  flex: none;
+  min-width: 0;
+  padding: var(--screen-inset);
+}
+
+/* At 125% and 150% the digits span 48 physical pixels, a whole number per font pixel, like .lcd's. */
+@media (resolution: 1.25dppx) {
+  .background-summary { --background-reading-size: 38.4px; }
+}
+@media (resolution: 1.5dppx) {
+  .background-summary { --background-reading-size: 32px; }
+}
+
+.lcd.background-strip {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0;
+  height: 108px;
+  min-height: 0;
+  padding: 0 6px;
+}
+
+/* A past day keeps only the four day-scoped readings, as four equal cells on the same screen. */
+.lcd.background-strip.is-past {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* The box stops 15px short of the strip's edges so the dotted rules are inset; label and digits sit 14px
+   apart. Only the sides are clipped, so a reading taller than its box at 125% overflows centred. */
+.background-reading {
+  display: grid;
+  align-content: center;
+  gap: 14px;
+  min-width: 0;
+  height: calc(100% - 30px);
+  padding: 0 22px;
+  overflow-x: clip;
+  overflow-y: visible;
+  white-space: nowrap;
+}
+
+.background-reading + .background-reading {
+  border-left: 2px dotted color-mix(in srgb, var(--eink-ink) 22%, transparent);
+}
+
+.background-reading > span,
+.background-reading small {
+  color: var(--eink-dim);
+  font-size: 12px;
+  line-height: 12px;
+}
+
+.background-reading > p {
+  display: flex;
+  align-items: baseline;
+  gap: 0 4px;
+  line-height: var(--background-reading-size);
+}
+
+.background-reading b {
+  color: var(--eink-ink);
+  font-size: var(--background-reading-size);
+  font-weight: 400;
+}
+
+/* "%" is a symbol beside the digits, not a word: it prints in ink at the readout's unit size. */
+.background-reading small.is-pct {
+  color: var(--eink-ink);
+  font-size: var(--type-lcd-unit);
+  line-height: var(--type-lcd-unit);
+}
+
+.background-table {
+  width: 100%;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.background-table :is(th, td) {
+  padding: 8px 10px;
+  white-space: nowrap;
+}
+
+.background-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--head-fill), var(--head-solid);
+  color: var(--muted);
+  font-size: var(--type-label);
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 var(--head-hi), inset 0 -1px 0 var(--head-rule);
+}
+
+/* The sticky, opaque end cells paint over the panel's inset outline, so they redraw the edge (decision 2A).
+   That shows while the scroller drops its side clip on focus; otherwise the clip lets the outline through. */
+.background-table th:first-child {
+  box-shadow: inset 1px 0 0 var(--edge), inset 0 1px 0 var(--head-hi), inset 0 -1px 0 var(--head-rule);
+}
+
+.background-table th:last-child {
+  box-shadow: inset -1px 0 0 var(--edge), inset 0 1px 0 var(--head-hi), inset 0 -1px 0 var(--head-rule);
+}
+
+/* The key's soft drop onto the rows. A strip under each head rather than a box-shadow: per-cell shadows taper
+   at every cell's sides, which left gaps between the 后台 head cells and seams over their neighbours. It
+   stops 1px short of the panel's sides, so a focused scroller's redrawn edge stays whole. */
+.focused-table-head::after,
+.background-table th::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 6px;
+  background: linear-gradient(to bottom, var(--head-drop), transparent);
+  pointer-events: none;
+}
+
+.focused-table-head::after,
+.background-table th:first-child::after {
+  left: 1px;
+}
+
+.focused-table-head::after,
+.background-table th:last-child::after {
+  right: 1px;
+}
+
+/* Contrast themes: the raised-key gradient and drop are theme paint, so both sticky heads lie on plain Canvas
+   with no drop (the key lines are shadows, which forced colours drop). Here, after the rules it repaints. */
+@media (forced-colors: active) {
+  .focused-table-head,
+  .background-table th {
+    background: Canvas;
+  }
+
+  .focused-table-head::after {
+    display: none;
+  }
+
+  /* The 后台 rows draw only bottom rules, so the head's drop strip becomes the rule under it: a border (which
+     takes CanvasText) inside the head's box, from end to end. */
+  .background-table th::after {
+    top: auto;
+    bottom: 0;
+    height: 0;
+    border-bottom: 1px solid CanvasText;
+    background: none;
+  }
+
+  .background-table th:first-child::after {
+    left: 0;
+  }
+
+  .background-table th:last-child::after {
+    right: 0;
+  }
+
+  /* The key's bottom hairline is a shadow too, so the first row's top rule comes back. */
+  .focused-table-head + .focused-table-row {
+    border-top-color: CanvasText;
+  }
+}
+
+.background-table .sort-button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.background-table th:not(:first-child, :last-child) .sort-button {
+  justify-content: flex-end;
+}
+
+.background-table th:first-child .sort-button {
+  padding-left: 18px;
+}
+
+.background-table th:last-child .sort-button {
+  padding-right: 18px;
+}
+
+.background-table .sort-button:hover,
+.background-table .sort-button.is-active {
+  color: var(--ink);
+}
+
+.background-table .sort-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+/* The icon keeps its space so hovering never shifts the column. */
+.background-table .sort-icon {
+  flex: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.background-table .sort-button:is(:hover, :focus-visible) .sort-icon {
+  opacity: 0.55;
+}
+
+.background-table .sort-button.is-active .sort-icon {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.background-table td:nth-child(n+2):nth-child(-n+6) {
+  font-family: var(--font-num);
+  font-weight: 500;
+  font-size: var(--type-table-number);
+}
+
+.lcd-midnight-mark {
+  fill: var(--eink-ink);
+}
+
+.background-table td {
+  border-bottom: 1px solid var(--rule);
+}
+
+.background-table :is(th, td):first-child {
+  width: 100%;
+  padding-left: 18px;
+  text-align: left;
+}
+
+.background-table .software-cell {
+  min-width: 120px;
+  max-width: clamp(150px, 22vw, 360px);
+}
+
+.background-table :is(th, td):last-child {
+  padding-right: 18px;
+  text-align: left;
+}
+
+/* A past day ends on a number column (当日 CPU 时间), not the status column. */
+.background-table.is-past td:last-child {
+  text-align: right;
+}
+
+.background-table.is-past th:last-child .sort-button {
+  justify-content: flex-end;
+}
+
+/* Header padding lives on the sort button so the whole cell is clickable. */
+.background-table th,
+.background-table th:is(:first-child, :last-child) {
+  padding: 0;
+}
+
+/* Narrow windows keep the taller screen's digits and tighten the cells' sides instead. At the 1180px minimum
+   a long 今日 CPU 时间 such as 12小时34分钟 measures 132px (137px at 125%) inside a 148px cell, so it fits. */
+@media (max-width: 1200px) {
+  .background-reading {
+    padding: 0 10px;
+  }
+}

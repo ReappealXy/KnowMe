@@ -1,0 +1,41 @@
+{
+  "name": "knowme-desktop",
+  "version": "3.0.0",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "preview:ui": "vite --config scripts/ui-preview/vite.config.ts",
+    "test": "vitest run --passWithNoTests",
+    "test:watch": "vitest",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "release:build": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-autostart": "^2.0.0",
+    "lucide-react": "^0.468.0",
+    "modern-screenshot": "4.7.0",
+    "pinyin-pro": "^3.28.1",
+    "react": "^18.3.1",
+    "react-day-picker": "10.0.2",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@testing-library/user-event": "^14.5.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^6.0.2",
+    "jsdom": "^29.1.1",
+    "typescript": "^5.6.3",
+    "vite": "^8.0.16",
+    "vitest": "^4.1.9"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "KnowMe",
+  "version": "3.0.0",
+  "identifier": "com.rexy.knowme.backlogqa",
+  "build": { "frontendDist": "../../dist" },
+  "app": {
+    "windows": [{
+      "title": "KnowMe 界面验收",
+      "create": false,
+      "width": 1440,
+      "height": 900,
+      "minWidth": 1180,
+      "minHeight": 760,
+      "focus": true
+    }]
+  },
+  "bundle": { "active": true, "targets": "all", "icon": ["../icons/icon.ico"] }
+}
