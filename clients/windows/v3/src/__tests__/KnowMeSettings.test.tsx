@@ -27,6 +27,17 @@ async function show(title: string) {
   fireEvent.click(await screen.findByText(title));
 }
 
+it("checks Xiaomi sync only when expanded and submits the 30-day background request", async () => {
+  render(<KnowMeSettings state={null} refreshState={async () => {}} />);
+  const group = await screen.findByText("小米运动健康");
+  expect(km.mock.calls.some(([path]) => path.includes("mihealth"))).toBe(false);
+  fireEvent.click(group);
+  await waitFor(() => expect(screen.getByText("同步近 30 天")).toBeEnabled());
+  fireEvent.click(screen.getByText("同步近 30 天"));
+  expect(await screen.findByText("小米健康同步完成")).toBeVisible();
+  expect(km).toHaveBeenCalledWith("/api/remote/mihealth/sync?days=30&background=true",{});
+});
+
 it("keeps the hub's stored tokens unless a change is explicit", async () => {
   await show("私有中枢与同步");
   expect(screen.getByLabelText("私有令牌")).toHaveValue("");

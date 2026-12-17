@@ -1,10 +1,12 @@
 # KnowMe（知我）
 
-Windows 3.0.0 已加入独立安装的整合版。使用 [Global Software Timer v0.5.3](https://github.com/Awes0meE/Global-Software-Timer/tree/v0.5.3) 的桌面界面与计时核心，接回 KnowMe 的网页、手机、足迹、健康与日记。先退出旧版并关闭旧版自启。旧记录在「生活」中，新软件统计从首次启动开始。参阅 [使用、构建与测试说明](docs/WINDOWS-3.0.0.md) 和 [开源声明](clients/windows/v3/NOTICE.md)。在仓库根目录运行 `powershell -ExecutionPolicy Bypass -File clients/windows/v3/build.ps1` 可构建新版。下文的旧版桌面构建脚本仍用于 2.1.4。
+Windows 3.0.2 配合新版私网服务，可查看小米健康同步进度，并在道路纠偏时保留通勤两端的实测路线。详见 [3.0.2 更新与测试](docs/WINDOWS-3.0.2.md)。足迹页支持[地点停留汇总、公司工时估算和可缩放的高德地图](docs/WINDOWS-3.0.1.md)。
+
+电脑版使用 [Global Software Timer v0.5.3](https://github.com/Awes0meE/Global-Software-Timer/tree/v0.5.3) 的桌面界面与计时核心，接回 KnowMe 的网页、手机、足迹、健康与日记。先从托盘退出 KnowMe，再运行安装包。程序沿用原目录和自启设置。旧记录在「生活」中，新软件统计从首次启动开始。参阅 [桌面版使用和构建说明](docs/WINDOWS-3.0.0.md) 和 [开源声明](clients/windows/v3/NOTICE.md)。在仓库根目录运行 `powershell -ExecutionPolicy Bypass -File clients/windows/v3/build.ps1` 可构建新版。下文的旧版桌面构建脚本仍用于 2.1.4。
 
 Windows 2.1.4 的升级注意事项、构建依赖与验收步骤见 [桌面端修复说明](docs/WINDOWS-2.1.4.md)。
 
-Android 1.5.0 支持在高德街道地图上查看最近七天的路线、停留地点和行程回放。首次进入「轨迹」页时点「启用高德地图」。详见[地图使用和升级说明](docs/ANDROID-1.5.0.md)。
+Android 1.5.1 只保留[精准模式](docs/ANDROID-1.5.1.md)。开启记录后，静止时约每 30 秒请求一次定位，移动时约 20 秒一次，快速移动时约 8 秒一次。可以在高德街道地图上查看最近七天的路线、停留地点和行程回放。首次进入「轨迹」页时点「启用高德地图」。详见[地图使用和升级说明](docs/ANDROID-1.5.0.md)。
 
 主空间只需安装一份 KnowMe。开启[双开时长](docs/ANDROID-1.4.0.md)后，手机会自动补计主屏上的微信和抖音，去重后按原设置同步到服务器。从 1.2.0 升级时，请先按 [1.3.0 的说明](docs/ANDROID-1.3.0.md)保存服务器连接。
 

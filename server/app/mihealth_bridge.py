@@ -10,9 +10,10 @@ import sqlite3
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Set
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set
 
 from .db import KnowMeDB
 from .schemas import ms_to_local_date
@@ -43,6 +44,71 @@ def _pick_cookie(cookies: List[Dict[str, Any]], name: str, domain_hint: str = ""
     return ""
 
 
+def _sync_error(result: Dict[str, Any], stage: str) -> str:
+    # Upstream exception text may include account details or request URLs.
+    reason = str(result.get("reason") or result.get("error") or "").lower()
+    if reason == "mihealth_not_logged_in":
+        return "尚未绑定小米运动健康，请先到设置中绑定。"
+    if any(word in reason for word in ("401", "unauthorized", "token expired", "登录失效", "登录过期")):
+        return "小米运动健康登录已失效，请到设置中重新绑定。"
+    if "timeout" in reason or "timed out" in reason or "超时" in reason:
+        return "请求小米健康超时，请稍后重试。"
+    if "database is locked" in reason:
+        return "健康数据库正忙，请稍后重试。"
+    if stage == "importing" or reason == "raw_cache_db_missing":
+        return "健康数据导入失败，请检查服务器上的健康数据缓存。"
+    return "服务器未能从小米健康获取数据，请检查小米连接或稍后重试。"
+
+
+class MiHealthSync:
+    """One in-flight import per private server, shared by login, timer and manual sync."""
+
+    def __init__(self, db: KnowMeDB, cache: Path):
+        self.db, self.cache = db, cache
+        self._lock = threading.Lock()
+        self._jobs: Dict[str, Dict[str, Any]] = {}
+        self._active: Optional[concurrent.futures.Future] = None
+
+    def status(self, job_id: Optional[str] = None) -> Dict[str, Any]:
+        with self._lock:
+            key = job_id or next(reversed(self._jobs), None)
+            return dict(self._jobs.get(key, {"id": None, "state": "idle", "stage": None}))
+
+    def start(self, days: int, *, wait: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            if self._active is None or self._active.done():
+                key = uuid.uuid4().hex
+                self._jobs[key] = {"id": key, "state": "running", "stage": "fetching"}
+                if len(self._jobs) > 16:
+                    del self._jobs[next(iter(self._jobs))]
+                self._active = concurrent.futures.Future()
+                threading.Thread(target=self._run, args=(key, days, self._active),
+                                 name="knowme-mi-sync", daemon=True).start()
+            pending = self._active
+            snapshot = dict(self._jobs[next(reversed(self._jobs))])
+        # Web and older clients still expect the final counts in the POST response.
+        return pending.result() if wait else {"ok": True, "sync": snapshot}
+
+    def _run(self, key: str, days: int, pending: concurrent.futures.Future) -> None:
+        def importing() -> None:
+            with self._lock:
+                self._jobs[key]["stage"] = "importing"
+
+        try:
+            result = sync_mihealth_to_knowme(self.db, self.cache, days, on_import=importing)
+        except Exception as exc:
+            result = {"ok": False, "error": str(exc)}
+        with self._lock:
+            job = self._jobs[key]
+            if result.get("ok"):
+                job.update(state="succeeded", stage=None)
+            else:
+                error = _sync_error(result, job["stage"])
+                job.update(state="failed", stage=None, error=error)
+                result = {"ok": False, "error": error}
+            pending.set_result(result)
+
+
 class MiHealthBrowserAuth:
     """Interactive real-Chrome login controller for Xiaomi Passport.
 
@@ -52,8 +118,9 @@ class MiHealthBrowserAuth:
 
     IDLE_TIMEOUT_S = 600.0
 
-    def __init__(self, db: KnowMeDB):
+    def __init__(self, db: KnowMeDB, sync: MiHealthSync):
         self.db = db
+        self.sync = sync
         self._executor = concurrent.futures.ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="knowme-mi-chrome"
         )
@@ -234,11 +301,7 @@ class MiHealthBrowserAuth:
                 MIHEALTH_CFG.parent.mkdir(parents=True, exist_ok=True)
                 login.save_session(str(MIHEALTH_CFG), ex)
                 self._close_locked()
-                threading.Thread(
-                    target=sync_mihealth_to_knowme,
-                    args=(self.db, self.db.db_path.parent / "mihealth_cache.db", 30),
-                    daemon=True,
-                ).start()
+                self.sync.start(30)
                 return {
                     "ok": True,
                     "logged_in": True,
@@ -299,6 +362,7 @@ def sync_mihealth_to_knowme(
     knowme_db: KnowMeDB,
     raw_cache_db: Path,
     lookback_days: int = 14,
+    on_import: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Pull from Xiaomi Health Cloud via mihealth-api (direct, auto-refreshing passToken) into knowme.db."""
     if not MIHEALTH_CFG.is_file():
@@ -339,9 +403,11 @@ def sync_mihealth_to_knowme(
             else:
                 syncer.incremental(hours=72, families=("fitness", "sport"))
 
+            if on_import:
+                on_import()
             return _import_mihealth_sqlite(knowme_db, raw_cache_db)
         except Exception as exc:
-            logger.warning("MiHealth sync error: %s", exc)
+            logger.warning("MiHealth sync error: %s", type(exc).__name__)
             return {"ok": False, "error": str(exc)}
 
 

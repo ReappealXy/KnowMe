@@ -130,8 +130,16 @@
   font:14px/1.9 var(--font-ui);
   user-select:text;
 }
-.km-map {width:100%;touch-action:none;cursor:grab;background-color:var(--glass-2);border-radius:var(--radius-key);
+.km-place summary span small {display:block;font-weight:400;margin-top:6px}
+.km-place summary > small {text-align:right}
+.km-place .panel-link {display:inline-flex;gap:6px;align-items:center}
+.km-missing {border-top:1px solid var(--rule);padding-top:10px}
+.km-map-box {position:relative;overflow:hidden;isolation:isolate;width:100%;aspect-ratio:2;background-color:var(--glass-2);border-radius:var(--radius-key);
   background-image:linear-gradient(var(--rule) 1px,transparent 1px),linear-gradient(90deg,var(--rule) 1px,transparent 1px);background-size:32px 32px}
+.km-map,.km-raster {position:absolute;inset:0;width:100%;height:100%}
+.km-map {touch-action:none;cursor:grab;user-select:none}
+.km-vector {position:absolute;inset:0;width:960px;height:480px;max-width:none;transform-origin:0 0;border:0;pointer-events:none}
+.km-map-note {position:absolute;right:10px;top:10px;padding:5px 9px;background:var(--glass-solid);border-radius:6px;pointer-events:none}
 .km-map:active {cursor:grabbing}
 .km-map g {cursor:pointer}
 .km-page input[type=range] {min-width:80px;flex:1;accent-color:var(--accent)}

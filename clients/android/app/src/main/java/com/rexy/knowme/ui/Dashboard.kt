@@ -276,7 +276,6 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
         state.text = when {
             !running -> "未启动"
             paused -> "已暂停"
-            mode == "stationary_sleep" -> "静止省电"
             else -> "记录中"
         }
         state.background = c.surface(if (running && !paused) mint else 0xFFFFF1DB.toInt(),20)
@@ -284,10 +283,10 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
         stateDetail.text = when {
             !running -> "开启记录后，手机会在后台采集位置和应用使用时间。"
             paused -> "将在 ${clock(until)} 自动恢复记录"
-            mode == "stationary_sleep" -> "已暂停 GPS，移动后恢复定位"
-            mode == "moving_fast" -> "高速移动中"
-            mode == "idle_check" -> "正在确认停留位置"
-            else -> "后台记录已开启"
+            mode == "idle_precise" -> "精准模式 · 静止时约每 30 秒定位一次"
+            mode == "moving_fast" -> "精准模式 · 快速移动时约每 8 秒定位一次"
+            mode == "moving" -> "精准模式 · 移动时约每 20 秒定位一次"
+            else -> "精准模式 · 等待定位"
         }
         pause.isVisible = running
         pause.text = if (paused) "恢复记录" else "暂停 30 分钟"

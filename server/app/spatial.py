@@ -192,6 +192,89 @@ def _extract_raw_stays(
     return merged
 
 
+def _preserve_moving_edges(
+    points: List[Dict[str, Any]], spans: List[Tuple[int, int, str]]
+) -> List[Tuple[int, int, str]]:
+    """A place radius identifies a stay, but walking to/from it is part of the trip."""
+    def edge(start: int, limit: int, step: int) -> int:
+        # Look into an existing stay only from an adjacent journey. Require
+        # continuous, accurate GPS observations, not a jump to an indoor fix.
+        outside = start - step
+        if not (0 <= outside < len(points)):
+            return start
+        if abs(points[outside]["ts_ms"] - points[start]["ts_ms"]) > 60_000:
+            return start
+        end = start
+        moving = 0
+        distance = 0.0
+        for i in range(start, limit, step):
+            p = points[i]
+            if p.get("loc_type") != 1 or not 0 < (p.get("acc_m") or 0) <= 25:
+                break
+            if abs(p["ts_ms"] - points[start]["ts_ms"]) > 120_000:
+                break
+            if i != start:
+                prev = points[i - step]
+                dt = abs(p["ts_ms"] - prev["ts_ms"]) / 1000
+                delta = haversine_m(prev["gcj_lat"], prev["gcj_lon"], p["gcj_lat"], p["gcj_lon"])
+                if not 0 < dt <= 45 or delta > 45 * dt:
+                    break
+                distance += delta
+            if (p.get("speed_mps") or 0) >= 0.8:
+                moving += 1
+                if distance >= 12 and moving >= 2:
+                    end = i
+        return end
+
+    result = []
+    for index, (start, end, kind) in enumerate(spans):
+        left = spans[index - 1][1] if index else -1
+        right = spans[index + 1][0] if index + 1 < len(spans) else len(points)
+        arrival = edge(start, end, 1) if start > left + 1 else start
+        departure = edge(end, start, -1) if end + 1 < right else end
+        minimum = 480_000 if kind == "stay" else 180_000
+        if points[departure]["ts_ms"] - points[arrival]["ts_ms"] < minimum:
+            arrival, departure = start, end
+        result.append((arrival, departure, kind))
+    return result
+
+
+def _match_vehicle_core(
+    amap: AmapClient, points: List[Dict[str, Any]], raw: List[List[float]]
+) -> Optional[Tuple[List[List[float]], float]]:
+    # Reserve both observed endpoints and slow approaches. A road matcher
+    # can otherwise move a pedestrian entrance onto the closest road.
+    fast = [i for i in range(1, len(points) - 1) if (points[i].get("speed_mps") or 0) >= 4.8]
+    if len(fast) < 3:
+        return None
+    first, last = fast[0], fast[-1]
+    snapped = amap.grasp_driving_road(points[first:last + 1])
+    if not snapped or len(snapped[0]) < 2:
+        return None
+    road, _ = snapped
+
+    def meters(a: List[float], b: List[float]) -> float:
+        return haversine_m(a[1], a[0], b[1], b[0])
+
+    # At a junction the matcher can extend a road past the actual exit.
+    # Move the join inward to a nearby observed vertex, never across a loop.
+    def join(index: int, step: int) -> Optional[Tuple[int, int]]:
+        window = min(20, max(1, len(road) // 4))
+        candidates = range(window) if step == 1 else range(len(road)-1, len(road)-window-1, -1)
+        for offset in range(min(4, (last-first)//2 + 1)):
+            i = index + step * offset
+            j = min(candidates, key=lambda k: meters(raw[i], road[k]))
+            if meters(raw[i], road[j]) <= 25:
+                return i, j
+        return None
+
+    start, finish = join(first, 1), join(last, -1)
+    if not start or not finish or finish[0] - start[0] < 2 or finish[1] <= start[1]:
+        return None
+    path = raw[:start[0]] + road[start[1]:finish[1]+1] + raw[finish[0]+1:]
+    return path, round(sum(meters(a, b) for a, b in zip(path, path[1:])), 1)
+
+
 def _pick_best_poi_name(
     aoi_name: Optional[str], pois: List[Dict[str, Any]], formatted_addr: str
 ) -> str:
@@ -268,7 +351,7 @@ def compute_day_spatial_segments(
     if not day_pts:
         return db.publish_spatial_day(local_date, expected_rev, [], outlier_ids)
 
-    stay_spans = _extract_raw_stays(day_pts)
+    stay_spans = _preserve_moving_edges(day_pts, _extract_raw_stays(day_pts))
     segments: List[Dict[str, Any]] = []
 
     def _has_stationary_heartbeat(t1: int, t2: int) -> bool:
@@ -280,22 +363,15 @@ def compute_day_spatial_segments(
     def _emit_moving_or_gaps(run_pts: List[Dict[str, Any]]) -> None:
         if len(run_pts) < 2:
             return
-        # Split run_pts at large unmonitored gaps (> 240s & > 300m, or > 900s)
+        # Never road-match or draw a trip across a prolonged loss of fixes.
         sub_runs: List[List[Dict[str, Any]]] = [[run_pts[0]]]
-        gaps_between: List[Optional[Tuple[Dict[str, Any], Dict[str, Any]]]] = []
 
         for k in range(1, len(run_pts)):
             p_prev, p_cur = run_pts[k - 1], run_pts[k]
             dt_s = (p_cur["ts_ms"] - p_prev["ts_ms"]) / 1000.0
-            dist_m = haversine_m(
-                p_prev["gcj_lat"], p_prev["gcj_lon"], p_cur["gcj_lat"], p_cur["gcj_lon"]
-            )
-            if (dt_s > 900.0) or (dt_s > 300.0 and dist_m > 800.0):
-                gaps_between.append((p_prev, p_cur))
+            if dt_s > 180.0:
                 sub_runs.append([p_cur])
             else:
-                if len(gaps_between) < len(sub_runs):
-                    gaps_between.append(None)
                 sub_runs[-1].append(p_cur)
 
         for idx_r, srun in enumerate(sub_runs):
@@ -345,7 +421,7 @@ def compute_day_spatial_segments(
                         and amap is not None
                         and amap.enabled
                     ):
-                        snapped = amap.grasp_driving_road(enriched)
+                        snapped = _match_vehicle_core(amap, enriched, raw_coords)
                         if snapped is not None:
                             matched_coords, road_dist = snapped
                             if road_dist > 0:

@@ -55,6 +55,23 @@ class DashboardTest {
         assertEquals("1 小时 0 分钟",formatUsage(3570_000))
     }
 
+    @Test fun preciseLocationReplacesOldSleepStatusAndKeepsPauseControls() {
+        val ui = Dashboard(RuntimeEnvironment.getApplication(), controls)
+        fun labels(mode: String, until: Long = 0L): List<String> {
+            ui.status(true,until,mode,List(5){true})
+            return ui.root.descendants.filterIsInstance<TextView>().map { it.text.toString() }.toList()
+        }
+        assertFalse(labels("stationary_sleep").any { it.contains("已暂停 GPS") || it.contains("静止省电") })
+        for ((mode, seconds) in listOf("idle_precise" to 30, "moving" to 20, "moving_fast" to 8)) {
+            val active = labels(mode)
+            assertTrue(active.any { it.startsWith("精准模式") && it.contains("每 $seconds 秒定位") })
+            assertTrue("暂停 30 分钟" in active)
+        }
+        val paused = labels("idle_precise",System.currentTimeMillis()+60_000L)
+        assertTrue("已暂停" in paused && "恢复记录" in paused)
+        assertFalse(paused.any { it.startsWith("精准模式") })
+    }
+
     @Test fun validEmptyUsageDayDisplaysZeroInsteadOfUnavailable() {
         val scan = UsageTimeline.scan(emptyList(),1_000L,2_000L)
         assertTrue(scan.spans.isEmpty())

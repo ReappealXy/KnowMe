@@ -1,121 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
-import { Minus, Pause, Play, Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Pause, Play } from "lucide-react";
 import { saveTextExport } from "../api";
 import { Action, Blank, Panel, Readings, Switches, reason, request, useRead } from "./common";
-import { clock, duration, spanText, type Point, type RemoteDay, type Span, type Stay } from "./day";
+import { clock, duration, spanText, type RemoteDay, type Stay } from "./day";
+import { PlaceSummary, isStop } from "./PlaceSummary";
+import { MapCanvas } from "./MapCanvas";
+import { clamp, type Route } from "./mapGeometry";
+export { locate } from "./mapGeometry";
 
-type Feature = {
-  geometry: {type:"LineString";coordinates:Point[]} | {type:"Point";coordinates:Point};
-  properties: Span & {place_name?:string; road_matched?:boolean};
-};
-type Route = {features:Feature[]};
-type View = {center:Point; zoom:number};
-const clamp = (x:number, min:number, max:number) => Math.max(min,Math.min(x,max));
-const rad = Math.PI / 180;
-
-function project([lon,lat]:Point):Point {
-  return [(lon + 180) / 360, .5 - Math.asinh(Math.tan(clamp(lat,-85,85) * rad)) / (2 * Math.PI)];
-}
-function inverse([x,y]:Point):Point {
-  return [clamp(x * 360 - 180,-180,180), clamp(Math.atan(Math.sinh((1 - 2*y) * Math.PI)) / rad,-85,85)];
-}
-function fit(features:Feature[]):View {
-  let x0=1,x1=0,y0=1,y1=0;
-  for (const {geometry:g} of features) {
-    for (const point of g.type === "Point" ? [g.coordinates] : g.coordinates) {
-      const [x,y]=project(point);
-      x0=Math.min(x,x0); x1=Math.max(x,x1); y0=Math.min(y,y0); y1=Math.max(y,y1);
-    }
-  }
-  const pixels=Math.min(840 / (x1-x0), 370 / (y1-y0));
-  return {center:inverse([(x0+x1)/2,(y0+y1)/2]), zoom:clamp(Math.floor(Math.log2(pixels / 256)),1,17)};
-}
-
-// Each trip has only a start and finish timestamp. Interpolate within that trip,
-// never across an unobserved gap, and hold still throughout a stay.
-export function locate(features:Feature[], ts:number): Point | undefined {
-  const f = features.find(row => ts >= row.properties.start_ms && ts <= row.properties.end_ms);
-  if (!f) return;
-  if (f.geometry.type === "Point") return f.geometry.coordinates;
-  const path = f.geometry.coordinates;
-  if (path.length <= 1) return path[0];
-  const pos = (ts - f.properties.start_ms) / Math.max(1,f.properties.end_ms - f.properties.start_ms) * (path.length - 1);
-  const i = Math.min(path.length-2,Math.floor(pos));
-  return [path[i][0]+(path[i+1][0]-path[i][0])*(pos-i),path[i][1]+(path[i+1][1]-path[i][1])*(pos-i)];
-}
-
-function MapCanvas({ features, ts, seek }: {features:Feature[]; ts:number; seek:(t:number)=>void}) {
-  const [view, setView] = useState<View>(() => fit(features));
-  const [drag, setDrag] = useState<Point>();
-  const [enabled, setEnabled] = useState(false);
-  const [image, setImage] = useState("");
-  const [note, setNote] = useState("");
-  const scale = 256 * 2 ** view.zoom;
-  const [cx, cy] = project(view.center);
-  const xy = (p:Point):Point => {
-    const [x,y] = project(p);
-    return [480+(x-cx)*scale,240+(y-cy)*scale];
-  };
-  useEffect(() => {
-    setImage(""); setNote("");
-    if (!enabled) return;
-    let live = true;
-    const timer = window.setTimeout(async () => {
-      setNote("正在加载高德底图…");
-      try {
-        const data = await request<{image:string}>("/api/remote/map/background?lon=" + view.center[0].toFixed(6) +
-          "&lat=" + view.center[1].toFixed(6) + "&zoom=" + view.zoom);
-        if (!/^data:image\/(png|jpeg);base64,/.test(data.image)) throw new Error();
-        if (live) {setImage(data.image); setNote("");}
-      } catch {
-        if (live) setNote("高德底图不可用。请检查服务器版本和高德 Web 服务密钥。");
-      }
-    }, 300);
-    return () => { live=false; window.clearTimeout(timer); };
-  }, [enabled, view]);
-  const current = locate(features, ts);
-  const p = current && xy(current);
-  const layer = useMemo(() => features.map(({geometry:g,properties:props},i) => {
-    if (g.type === "LineString") return <polyline key={i} fill="none" strokeWidth={5}
-      points={g.coordinates.map(c=>xy(c).join(",")).join(" ")} strokeLinejoin="round" strokeLinecap="round"
-      stroke={props.road_matched ? "#2563eb" : "#009c83"}/>;
-    const [x,y]=xy(g.coordinates);
-    return <g key={i} transform={"translate("+x+","+y+")"} onClick={() => seek(props.start_ms)}>
-      <title>{props.place_name} · {spanText(props)}</title>
-      <circle r={10} fill="#175dba" stroke="white" strokeWidth={3}/>
-      <text y="-17" textAnchor="middle" stroke="var(--glass-solid)" strokeWidth={4}
-        paintOrder="stroke" fill="var(--ink)" fontSize={16}>{props.place_name || "停留"}</text>
-    </g>;
-  }),[view, features, seek]);
-  return <>
-    <div className="km-row">
-      <div className="km-actions">
-        <button className="panel-link" aria-label="缩小地图" disabled={view.zoom === 1}
-          onClick={() => setView({...view,zoom:view.zoom-1})}><Minus size={15}/></button>
-        <button className="panel-link" aria-label="放大地图" disabled={view.zoom === 17}
-          onClick={() => setView({...view,zoom:view.zoom+1})}><Plus size={15}/></button>
-        <button className="panel-link" onClick={() => setView(fit(features))}>完整路线</button>
-      </div>
-      <small>{note || (enabled ? "底图 · 高德地图" : "启用后高德将收到地图中心坐标和缩放级别")}</small>
-      <button className="panel-link" onClick={() => setEnabled(!enabled)}>{enabled?"关闭高德底图":"启用高德底图"}</button>
-    </div>
-    <svg className="km-map" viewBox="0 0 960 480" aria-label="足迹路线图" role="img"
-      onPointerDown={e => { setDrag([e.clientX,e.clientY]); }}
-      onPointerUp={e => {
-        if (!drag) return;
-        const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
-        const factor = 960 / Math.max(1,e.currentTarget.getBoundingClientRect().width) / scale;
-        setDrag(undefined);
-        if (Math.hypot(dx,dy) > 4) setView({...view, center: inverse([cx - dx*factor,cy - dy*factor])});
-      }} onPointerLeave={() => setDrag(undefined)}>
-      {image && <image href={image} width="960" height="480"/>}
-      {layer}
-      {p && <circle cx={p[0]} cy={p[1]} r={9} fill="var(--signal)" stroke="#fff" strokeWidth={3} pointerEvents="none"/>}
-    </svg>
-  </>;
-}
-
-function Player({ path, selected }: {path:string; selected?: number}) {
+function Player({ path, selected }: {path:string; selected?: Stay}) {
   const route = useRead<Route>(path);
   const features = route.value?.features ?? [];
   const [playing,setPlaying] = useState(false);
@@ -125,7 +18,7 @@ function Player({ path, selected }: {path:string; selected?: number}) {
   const last = features[features.length - 1]?.properties.end_ms ?? 0;
   const cursor = clamp(ts,first,last);
   useEffect(() => {
-    if (selected != null) { setPlaying(false); setTs(selected); }
+    if (selected != null) { setPlaying(false); setTs(selected.start_ms); }
   },[selected]);
   useEffect(() => {
     if (!playing || !last) return;
@@ -141,7 +34,7 @@ function Player({ path, selected }: {path:string; selected?: number}) {
   if (route.error) return <Blank>{route.error}<button className="button" onClick={route.reload}>重试</button></Blank>;
   if (!features.length) return <Blank>{route.pending ? "正在读取轨迹…" : "当天暂无轨迹"}</Blank>;
   return <>
-    <MapCanvas features={features} ts={cursor} seek={setTs} />
+    <MapCanvas features={features} ts={cursor} selected={selected} seek={t => {setPlaying(false);setTs(t);}} />
     <div className="km-row">
       <button className="button" onClick={() => {
         if (cursor >= last) setTs(first); setPlaying(!playing);
@@ -155,18 +48,20 @@ function Player({ path, selected }: {path:string; selected?: number}) {
   </>;
 }
 
-function Stop({ row, date, reload, seek }: {row:Stay; date:string; reload:()=>void; seek:(t:number)=>void}) {
+function Stop({ row, date, reload, seek }: {row:Stay; date:string; reload:()=>void; seek:(row:Stay)=>void}) {
   const [editing,setEditing]=useState(false);
   const [name,setName]=useState(row.place_name || "");
   const [fence,setFence]=useState(false);
   const [message,setMessage]=useState("");
   const [saving,setSaving]=useState(false);
-  const stop = row.seg_type === "stay" || row.seg_type === "brief_stop";
-  const title = stop ? row.place_name || "停留" : row.seg_type === "gap" ? "定位空白" :
+  const stop = isStop(row);
+  const title = stop ? row.place_name || "停留" : row.seg_type === "gap" ?
+    (row.gap_reason === "stationary_power_save" ? "定位空白 · 静止省电" : "定位空白") :
     "出行 · " + ((row.distance_m || 0) / 1000).toFixed(2)+" km";
   return <div className="km-stop">
     <div className="km-row">
-      <button className="panel-link" onClick={() => seek(row.start_ms)}>{spanText(row)}</button>
+      {row.seg_type === "gap" ? <small>{spanText(row)}</small> :
+        <button className="panel-link" onClick={() => seek({...row})}>{spanText(row)}</button>}
       <span>{title}</span><small>{duration(row.end_ms-row.start_ms)}</small>
       {stop && <button className="panel-link" onClick={() => {setEditing(true);setName(row.place_name || "");}}>校准</button>}
     </div>
@@ -202,7 +97,7 @@ function Stop({ row, date, reload, seek }: {row:Stay; date:string; reload:()=>vo
 
 export function Footprints({remote,date,reload}: {remote?:RemoteDay;date:string;reload:()=>void}) {
   const [mode,setMode]=useState<"matched"|"observed">("matched");
-  const [selected,seek]=useState<number>();
+  const [selected,seek]=useState<Stay>();
   const rows=remote?.spatial_segments || [];
   const trips=rows.filter(r => r.seg_type === "trip");
   const path="/api/remote/track/" + date + "?view=" + mode + "&fmt=geojson&coord=";
@@ -218,8 +113,9 @@ export function Footprints({remote,date,reload}: {remote?:RemoteDay;date:string;
   return <>
     <Readings values={[
       ["行程距离", (trips.reduce((m,r) => m+(r.distance_m || 0),0)/1000).toFixed(2)+" km"],
-      ["出行", trips.length+" 段"],["停留", rows.filter(s => s.seg_type==="stay" || s.seg_type==="brief_stop").length+" 次"]
+      ["出行", trips.length+" 段"],["停留", rows.filter(isStop).length+" 次"]
     ]}/>
+    {remote && <PlaceSummary rows={rows} date={date} select={r => seek({...r})}/>}
     <Panel title="足迹地图" actions={<>
       <Switches options={{matched:"道路纠偏",observed:"原始路线"}} value={mode} onChange={setMode} label="轨迹显示方式" />
       <Action onClick={exportTrack} disabled={!trips.length}>导出 GPX</Action>

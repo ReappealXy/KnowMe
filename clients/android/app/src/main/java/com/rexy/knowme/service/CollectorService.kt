@@ -226,8 +226,7 @@ class CollectorService : Service() {
                 val until = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(Prefs.getPausedUntilMs(this)))
                 "KnowMe 已暂停 (至 $until)"
             }
-            Prefs.getMotionMode(this) == "stationary_sleep" -> "KnowMe 静止省电休眠中"
-            else -> "KnowMe 正在记录你的一天"
+            else -> "KnowMe 精准定位中"
         }
 
         val text = "今日 $todayFixes 点 · 队列 $queued 条 · $syncPart"

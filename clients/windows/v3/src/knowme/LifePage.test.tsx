@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { km } from "../km";
 import { LifePage } from "./LifePage";
-import { locate } from "./Footprints";
+import { locate, pan, screen as pixel, zoomAt, type View } from "./mapGeometry";
+import { summarizeStops } from "./PlaceSummary";
 import { cleanSleep, consecutive, hourly, label, makeModel, minute, union, type RemoteDay, type LocalDay } from "./day";
 
 vi.mock("../km", () => ({ km: vi.fn() }));
@@ -117,4 +118,55 @@ it("retains an unsaved draft and requires explicit review after an external edit
   fireEvent.click(screen.getByText("保存日记"));
   await screen.findByText("手写内容已保存");
   expect(mock).toHaveBeenLastCalledWith("/api/local/journal",expect.objectContaining({expected_revision:"two",handwritten:"草稿"}));
+});
+
+it("keeps trips and power savings gaps out of work and clips only the lunch overlap", () => {
+  const stop = {seg_type:"stay" as const,place_name:"工作地点",place_id:4};
+  const gap = {seg_type:"gap" as const,gap_reason:"stationary_power_save"};
+  const rows = [
+    {...stop,...span(540,550)}, {...span(550,560),seg_type:"trip" as const},
+    {...gap,...span(560,700)}, {...stop,...span(700,730)},
+    {...gap,...span(730,820)}, {...stop,...span(820,850)}, {...gap,...span(850,900)}
+  ];
+  const {stops,saving} = summarizeStops(rows,date,[{id:4,category:"work"}]);
+  expect(stops).toHaveLength(1);
+  expect(stops[0]).toMatchObject({total:70*minute,lunch:30*minute,working:40*minute,
+    unknown:90*minute,arrival:zero+540*minute,departure:zero+850*minute,openEnd:true});
+  expect(saving).toBe(280*minute);
+  expect(makeModel(date,undefined,{spatial_segments:rows}).mergedSpatial).toEqual(rows);
+});
+
+it("clips at midnight, combines overlapping visits once and distinguishes places with the same name", () => {
+  const place = {place_name:"公园",seg_type:"brief_stop" as const};
+  const {stops} = summarizeStops([{...place,place_id:2,...span(-20,12)},
+    {...place,place_id:2,...span(7,15)}, {...place,place_id:1,...span(1430,1450)}],date);
+  expect(stops.map(s=>s.total)).toEqual([15*minute,10*minute]);
+});
+
+it("keeps the point under the wheel stationary and pans by the pointer displacement", () => {
+  const view:View = {center:[121,31],zoom:16};
+  const p:[number,number] = [121.006,30.996];
+  const [x,y] = pixel(view,p);
+  const next = zoomAt(view,1,x,y);
+  expect(pixel(next,p)[0]).toBeCloseTo(x,5);
+  expect(pixel(next,p)[1]).toBeCloseTo(y,5);
+  const moved = pixel(pan(next,100,-50),p);
+  expect(moved[0]).toBeCloseTo(x+100,5);
+  expect(moved[1]).toBeCloseTo(y-50,5);
+  expect(zoomAt({...view,zoom:20},1).zoom).toBe(20);
+});
+
+it("shows the visit list without the basemap and remembers explicit map choices", async () => {
+  const content = <LifePage page="map" date={date}/>;
+  const first = render(content);
+  fireEvent.click(await screen.findByText("图书馆",{selector:"summary span"}));
+  fireEvent.click(screen.getByRole("button",{name:/定位 图书馆/}));
+  expect(mock.mock.calls.some(([r])=>r.includes("map_layer"))).toBe(false);
+  fireEvent.click(await screen.findByText("启用高德底图"));
+  first.unmount();
+  const second = render(content);
+  fireEvent.click(await screen.findByText("关闭高德底图"));
+  second.unmount();
+  render(content);
+  expect(await screen.findByText("启用高德底图")).toBeVisible();
 });

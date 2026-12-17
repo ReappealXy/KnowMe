@@ -344,3 +344,43 @@ def test_upload_requires_exact_receipt_and_replays_without_duplicates(sim, tmp_p
     stored = server.get_day_view(ms_to_local_date(START))["screen_usage"]["pc_timeline"]
     assert len(stored) == 1 and stored[0]["app_id"] == "Code.exe"
     assert stored[0]["end_ms"] - stored[0]["start_ms"] == 15000
+
+@pytest.mark.parametrize("issue,flag", [
+    (TimeoutError(), "timeout"), (urllib.error.URLError(TimeoutError()), "timeout"),
+    (OSError(), "offline"), (ValueError(), "invalid_response")
+])
+def test_health_timeout_is_distinct_from_bad_response_and_disconnection(sim, monkeypatch, issue, flag):
+    def send(req, timeout):
+        assert req.full_url.endswith("/mihealth/sync?days=7&background=true")
+        raise issue
+    sim.app.offline = False
+    sim.app.cfg.update(private_url="https://example.invalid", private_token="test-only")
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *args: SimpleNamespace(open=send))
+    reply = sim.app.dispatch("/api/remote/mihealth/sync?days=7&background=true", {})
+    assert not reply["ok"] and reply[flag]
+    assert bool(reply.get("offline")) == (flag == "offline")
+
+
+def test_optional_map_layer_is_separate_from_local_records(sim, monkeypatch):
+    assert sim.app._map_layer is None
+    assert not sim.call("map_layer", {"enabled": True})["ok"]
+    sim.app.cfg.update(private_url="https://example.invalid", private_token="test-only-private")
+    monkeypatch.setattr(sim.app, "_remote", lambda url, body: {
+        "ok": True, "has_amap_js": True, "amap_js_key": "publicmaptestkey",
+    })
+    url = sim.call("map_layer", {"enabled": True})["url"]
+    assert url.startswith("http://127.0.0.1:")
+    assert sim.call("map_layer", {"enabled": True})["url"] == url
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with client.open(url, timeout=2) as response:
+        page = response.read()
+        assert response.headers["Cache-Control"] == "no-store"
+        assert b"publicmaptestkey" in page and b"test-only-private" not in page
+    for path in ("api/local/state", "api/remote/day/" + DAY, "service/v3/place/text"):
+        with pytest.raises(urllib.error.HTTPError) as err:
+            client.open(url + path, timeout=2)
+        assert err.value.code == 404
+    assert sim.call("map_layer", {"enabled": False})["ok"]
+    assert sim.app._map_layer is None
+    with pytest.raises(urllib.error.URLError):
+        client.open(url, timeout=0.3)

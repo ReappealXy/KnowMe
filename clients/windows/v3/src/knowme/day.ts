@@ -18,7 +18,7 @@ export type LocalDay = {
 };
 export type Stay = Span & {
   seg_type: "stay" | "brief_stop" | "trip" | "gap"; distance_m?: number; mode_guess?: string;
-  center_lat?: number; center_lon?: number; place_name?: string; address?: string; gap_reason?: string;
+  place_id?: number | null; center_lat?: number; center_lon?: number; place_name?: string; address?: string; gap_reason?: string;
   candidates?: {name: string; distance_m: number}[];
 };
 export type Sleep = {
@@ -54,7 +54,6 @@ const shared = globalThis as unknown as {
   KnowMeData: {
     intervalUnionMs(r: Span[], s?: number, e?: number): number;
     mergePcTimelines(local: Usage[], remote: Usage[]): Usage[];
-    mergeSpatialForTimeline(rows: Stay[]): Stay[];
     summarizeUsage(r: Usage[], s: number, e: number, name: typeof label): Summary;
   };
   KnowMeReview: { buildDay(m: DayModel, now: number, name: typeof label): Story[] };
@@ -99,7 +98,10 @@ export function makeModel(date: string, local?: LocalDay, remote?: RemoteDay): D
   return {
     dStart, dEnd, pcTl: times.mergePcTimelines(local?.timeline ?? [], remote?.screen_usage?.pc_timeline ?? []),
     phoneTl: remote?.screen_usage?.phone_timeline ?? [],
-    mergedSpatial: times.mergeSpatialForTimeline(remote?.spatial_segments ?? []),
+    // The legacy timeline bridges even trailing power-save gaps. Keep the same
+    // observed boundaries as Footprints for location labels and durations.
+    mergedSpatial: (remote?.spatial_segments ?? []).filter(s => s.end_ms > s.start_ms)
+      .sort((a,b) => a.start_ms - b.start_ms),
     sleeps: cleanSleep(remote?.sleep ?? []), workouts: remote?.workouts ?? []
   };
 }

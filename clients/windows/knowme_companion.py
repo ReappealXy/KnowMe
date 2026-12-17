@@ -32,6 +32,7 @@ if SELF_TEST:
     os.environ["LOCALAPPDATA"] = _test_dir.name
 
 from activity_annotations import ActivityAnnotations
+from map_layer import MapLayer
 import journal_store
 import knowme_gui as gui
 from knowme_tray import _setup_logging, resolve_data_dir
@@ -108,6 +109,7 @@ def start_extension_listener(app, port=gui.LOCAL_BRIDGE_PORT):
 class Companion(gui.KnowMeDesktopApp):
     def __init__(self, data_dir, *, offline=False):
         self.offline = offline
+        self._map_layer = None
         self.log = logging.getLogger("knowme.test") if offline else _setup_logging()
         self.tray = self.main_win = self.main_hwnd = self._bridge_server = None
         self._is_maximized = False
@@ -124,6 +126,7 @@ class Companion(gui.KnowMeDesktopApp):
         self._start_collector_worker()
 
     def close(self):
+        self._close_map()
         self.running = False
         self._sync_event.set()
         self._journal_event.set()
@@ -220,6 +223,11 @@ class Companion(gui.KnowMeDesktopApp):
         self.manual_sync_now()
         return dict(ok=True, hud_enabled=self.cfg.get("hud_enabled", True))
 
+    def _close_map(self):
+        if self._map_layer:
+            self._map_layer.close()
+            self._map_layer = None
+
     def _remote(self, parsed, body):
         route = parsed.path.removeprefix("/api/remote/")
         allowed = READ_REMOTE if body is None else WRITE_REMOTE
@@ -237,7 +245,11 @@ class Companion(gui.KnowMeDesktopApp):
                 return json.loads(response.read())
         except urllib.error.HTTPError as exc:
             return fail(f"服务器请求未成功（{exc.code}）", status=exc.code)
-        except (OSError, ValueError):
+        except ValueError:
+            return fail("服务器返回的数据格式异常", invalid_response=True)
+        except OSError as exc:
+            if isinstance(getattr(exc, "reason", exc), TimeoutError):
+                return fail("等待服务器响应超时", timeout=True)
             return fail("私网服务器暂不可达，请检查连接", offline=True)
 
     def _open(self, target):
@@ -298,14 +310,26 @@ class Companion(gui.KnowMeDesktopApp):
         params = parse_qs(parsed.query)
         day = params.get("date", [datetime.now().date().isoformat()])[0]
         if route == "config":
+            if body is not None and ("private_url" in body or "private_token" in body):
+                self._close_map()
             return self._config(body)
+        if route == "map_layer":
+            if not body or body.get("enabled") is not True:
+                self._close_map()
+                return dict(ok=True)
+            if not self._map_layer:
+                info = self._remote(urlsplit("/api/remote/ui_config"), None)
+                if not info.get("has_amap_js"):
+                    return fail("高德交互地图未配置")
+                self._map_layer = MapLayer(self.cfg, info["amap_js_key"])
+            return dict(ok=True, url=self._map_layer.url)
         if route == "journal":
             return self._journal(day, body)
         if body is None:
             if route == "state":
                 with self._capture_lock:
                     state = self.state_snapshot(hud=True)
-                    state.update(version="3.0.0", annotations=self.stats_db.annotations.live(),
+                    state.update(version="3.0.2", annotations=self.stats_db.annotations.live(),
                                  hud_enabled=self.cfg.get("hud_enabled", True),
                                  paused_until_s=self.paused_until_s,
                                  extension_listening=bool(self._bridge_server))

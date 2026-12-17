@@ -1,6 +1,6 @@
 [package]
 name = "knowme-desktop"
-version = "3.0.0"
+version = "3.0.2"
 description = "A local-first software runtime tracker."
 authors = ["KnowMe contributors", "Global Software Timer Contributors"]
 license = "GPL-3.0-or-later"

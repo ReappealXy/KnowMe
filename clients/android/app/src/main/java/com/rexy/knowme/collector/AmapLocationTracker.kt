@@ -2,15 +2,7 @@ package com.rexy.knowme.collector
 
 import android.app.Notification
 import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorManager
-import android.hardware.TriggerEvent
-import android.hardware.TriggerEventListener
 import android.location.Location
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -29,79 +21,31 @@ class AmapLocationTracker(
     private val onStateChanged: () -> Unit
 ) : AMapLocationListener {
 
-    enum class Mode { MOVING, MOVING_FAST, IDLE_CHECK, STATIONARY_SLEEP, PAUSED }
+    // All motion states use continuous high-accuracy location. Older servers
+    // interpret any "stationary" heartbeat as a gap due to power saving.
+    private enum class Motion(val intervalMs: Long) {
+        MOVING(20_000L), MOVING_FAST(8_000L), IDLE_PRECISE(30_000L)
+    }
 
     companion object {
         private const val TAG = "KnowMeLocation"
-        private const val INTERVAL_MOVING_MS = 20_000L
-        private const val INTERVAL_FAST_VEHICLE_MS = 8_000L
-        private const val INTERVAL_IDLE_CHECK_MS = 60_000L
-        private const val DWELL_TO_SLEEP_MS = 5 * 60_000L
         private const val HEARTBEAT_INTERVAL_MS = 30 * 60_000L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var client: AMapLocationClient? = null
-    private var currentMode: Mode = Mode.MOVING
-
-    private var anchorLat = 0.0
-    private var anchorLon = 0.0
-    private var hasAnchor = false
-    private var stillSinceMs = 0L
+    private var motion: Motion? = null
+    private var anchor: Pair<Double, Double>? = null
     private var stillCount = 0
     private var fastVehicleCount = 0
-
-    private var lastSavedLat = 0.0
-    private var lastSavedLon = 0.0
-    private var lastSavedPoi = ""
     private var lastSavedMs = 0L
     private var lastTrustedFixMs = 0L
 
-    private val sensorManager = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-    private val sigMotionSensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
-    private var motionArmed = false
-
-    private val connManager = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private var wifiCallbackRegistered = false
-
-    private val sigMotionListener = object : TriggerEventListener() {
-        override fun onTrigger(event: TriggerEvent?) {
-            motionArmed = false
-            mainHandler.post {
-                if (currentMode == Mode.STATIONARY_SLEEP && !Prefs.isCurrentlyPaused(ctx)) {
-                    Log.i(TAG, "Significant motion detected -> waking AMap location")
-                    wakeToMoving("significant_motion")
-                }
-            }
-        }
-    }
-
-    private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onLost(network: Network) {
-            mainHandler.post {
-                if (currentMode == Mode.STATIONARY_SLEEP && !Prefs.isCurrentlyPaused(ctx)) {
-                    Log.i(TAG, "Wi-Fi lost -> waking AMap location")
-                    wakeToMoving("wifi_disconnected")
-                }
-            }
-        }
-    }
-
     private val heartbeatRunnable = object : Runnable {
         override fun run() {
-            emitStatusHeartbeat(
-                when {
-                    Prefs.isCurrentlyPaused(ctx) -> "paused"
-                    currentMode == Mode.STATIONARY_SLEEP -> "stationary_sleep"
-                    else -> currentMode.name.lowercase()
-                }
-            )
-            // Fallback periodic location probe if phone hardware has no TYPE_SIGNIFICANT_MOTION sensor
-            if (currentMode == Mode.STATIONARY_SLEEP && sigMotionSensor == null && !Prefs.isCurrentlyPaused(ctx)) {
-                wakeToMoving("fallback_periodic_probe")
-            } else {
-                mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
-            }
+            if (client == null) return
+            emitStatusHeartbeat(if (Prefs.isCurrentlyPaused(ctx)) "paused" else motion?.name?.lowercase() ?: "paused")
+            mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
         }
     }
 
@@ -115,41 +59,51 @@ class AmapLocationTracker(
                 enableBackgroundLocation(notifId, notification)
             }
         }
-        registerWifiWatcher()
         mainHandler.removeCallbacks(heartbeatRunnable)
         mainHandler.postDelayed(heartbeatRunnable, HEARTBEAT_INTERVAL_MS)
 
         if (Prefs.isCurrentlyPaused(ctx)) {
             enterPaused()
         } else {
-            applyMode(Mode.MOVING)
+            applyMotion(Motion.MOVING)
         }
     }
 
     fun stop() {
         mainHandler.removeCallbacks(heartbeatRunnable)
-        disarmMotionSensor()
-        unregisterWifiWatcher()
+        val c = client ?: return
+        client = null
+        motion = null
         try {
-            client?.disableBackgroundLocation(false)
-            client?.stopLocation()
-            client?.onDestroy()
+            c.disableBackgroundLocation(false)
+            c.stopLocation()
+            c.onDestroy()
         } catch (_: Exception) {
         }
-        client = null
     }
 
     fun refreshPauseState() {
+        // The periodic service tick runs on a worker. Serialize it with the
+        // SDK callbacks so a queued resume cannot restart a stopped client.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { refreshPauseState() }
+            return
+        }
+        if (client == null) return
         if (Prefs.isCurrentlyPaused(ctx)) {
-            enterPaused()
-        } else if (currentMode == Mode.PAUSED) {
-            wakeToMoving("resumed_from_pause")
+            if (motion != null) enterPaused()
+        } else if (motion == null) {
+            applyMotion(Motion.MOVING)
+            emitStatusHeartbeat("moving")
+            onStateChanged()
         }
     }
 
     private fun enterPaused() {
-        currentMode = Mode.PAUSED
-        disarmMotionSensor()
+        motion = null
+        anchor = null
+        stillCount = 0
+        fastVehicleCount = 0
         try {
             client?.stopLocation()
         } catch (_: Exception) {
@@ -159,38 +113,14 @@ class AmapLocationTracker(
         onStateChanged()
     }
 
-    private fun wakeToMoving(reason: String) {
-        stillCount = 0
-        stillSinceMs = 0L
-        fastVehicleCount = 0
-        disarmMotionSensor()
-        applyMode(Mode.MOVING)
-        emitStatusHeartbeat("moving_wake:$reason")
-        onStateChanged()
-    }
-
-    private fun applyMode(target: Mode) {
-        currentMode = target
+    private fun applyMotion(target: Motion) {
         val c = client ?: return
-        if (target == Mode.STATIONARY_SLEEP) {
-            c.stopLocation()
-            armMotionSensor()
-            Prefs.recordFixSummary(ctx, Prefs.getLastFixMs(ctx), Prefs.getLastFixDesc(ctx), "stationary_sleep")
-            emitStatusHeartbeat("stationary_sleep")
-            onStateChanged()
-            return
-        }
-
-        val intervalMs = when (target) {
-            Mode.MOVING_FAST -> INTERVAL_FAST_VEHICLE_MS
-            Mode.MOVING -> INTERVAL_MOVING_MS
-            Mode.IDLE_CHECK -> INTERVAL_IDLE_CHECK_MS
-            else -> INTERVAL_MOVING_MS
-        }
-
+        if (motion == target) return
+        motion = target
         val opt = AMapLocationClientOption().apply {
             locationMode = AMapLocationClientOption.AMapLocationMode.Hight_Accuracy
-            interval = intervalMs
+            isOnceLocation = false
+            interval = target.intervalMs
             isNeedAddress = true
             isLocationCacheEnable = false
             isMockEnable = false
@@ -198,11 +128,12 @@ class AmapLocationTracker(
         }
         c.setLocationOption(opt)
         c.startLocation()
-        Prefs.recordFixSummary(ctx, Prefs.getLastFixMs(ctx), Prefs.getLastFixDesc(ctx), target.name.lowercase())
+        val description = if (Prefs.getMotionMode(ctx) == "paused") "等待恢复后的首次定位" else Prefs.getLastFixDesc(ctx)
+        Prefs.recordFixSummary(ctx, Prefs.getLastFixMs(ctx), description, target.name.lowercase())
     }
 
     override fun onLocationChanged(loc: AMapLocation?) {
-        if (loc == null) return
+        if (loc == null || client == null || motion == null) return
         if (Prefs.isCurrentlyPaused(ctx)) {
             enterPaused()
             return
@@ -213,7 +144,7 @@ class AmapLocationTracker(
                 ctx,
                 Prefs.getLastFixMs(ctx),
                 "定位异常 (${loc.errorCode}: ${loc.errorInfo})",
-                currentMode.name.lowercase()
+                motion?.name?.lowercase() ?: "paused"
             )
             onStateChanged()
             return
@@ -221,12 +152,14 @@ class AmapLocationTracker(
 
         val lat = loc.latitude
         val lon = loc.longitude
-        if (!lat.isFinite() || !lon.isFinite() || (lat == 0.0 && lon == 0.0)) return
+        if (loc.isFixLastLocation || lat !in -90.0..90.0 || lon !in -180.0..180.0 || (lat == 0.0 && lon == 0.0)) return
 
         val nowMs = if (loc.time > 946684800000L) loc.time else System.currentTimeMillis()
+        // A new fix at identical coordinates still confirms a stay. Only
+        // suppress repeated or out-of-order timestamps, not small movements.
+        if (nowMs <= lastSavedMs) return
         val acc = loc.accuracy
         val locType = loc.locationType // 1=GPS, 5=Wi-Fi, 6=Cell
-        val trusted = loc.trustedLevel
 
         // Drop coarse cell-tower fixes (>80m) when we recently had a trusted GPS or Wi-Fi fix
         if (locType == 6 && acc > 80f && (nowMs - lastTrustedFixMs) in 0..90_000L) {
@@ -241,48 +174,26 @@ class AmapLocationTracker(
         val floor = loc.floor?.trim().orEmpty()
         val addr = loc.address?.trim().orEmpty()
         val coordSys = if (loc.coordType.equals("WGS84", ignoreCase = true)) "wgs84" else "gcj02"
-        val hasSpd = loc.hasSpeed()
-        val spd = if (hasSpd) loc.speed else 0f
+        updateMotion(loc)
+        enqueueFix(loc, nowMs, coordSys, poi, aoi, floor, addr)
+    }
 
-        // Evaluate motion state machine
-        val distFromAnchor = if (hasAnchor) distanceMeters(anchorLat, anchorLon, lat, lon) else 999f
-        if (!hasAnchor || distFromAnchor >= 28f || (hasSpd && spd >= 0.9f)) {
-            anchorLat = lat
-            anchorLon = lon
-            hasAnchor = true
-            stillCount = 0
-            stillSinceMs = 0L
-
-            if (hasSpd && spd > 5.5f) {
-                fastVehicleCount++
-                if (fastVehicleCount >= 2 && currentMode != Mode.MOVING_FAST) {
-                    applyMode(Mode.MOVING_FAST)
-                }
-            } else {
-                fastVehicleCount = 0
-                if (currentMode == Mode.IDLE_CHECK || currentMode == Mode.MOVING_FAST) {
-                    applyMode(Mode.MOVING)
-                }
-            }
-        } else {
-            stillCount++
-            if (stillSinceMs == 0L) stillSinceMs = nowMs
-            val stillDuration = nowMs - stillSinceMs
-            if (stillDuration >= DWELL_TO_SLEEP_MS && currentMode != Mode.STATIONARY_SLEEP) {
-                // Save one final clean indoor anchor point before going to sleep
-                enqueueFix(loc, nowMs, coordSys, poi, aoi, floor, addr)
-                applyMode(Mode.STATIONARY_SLEEP)
-                return
-            } else if (stillCount >= 3 && currentMode == Mode.MOVING) {
-                applyMode(Mode.IDLE_CHECK)
-            }
+    private fun updateMotion(loc: AMapLocation) {
+        val speed = if (loc.hasSpeed()) loc.speed else 0f
+        val previous = anchor
+        val distance = FloatArray(1)
+        if (previous != null) {
+            Location.distanceBetween(previous.first, previous.second, loc.latitude, loc.longitude, distance)
         }
-
-        // Deduplicate stationary spam: persist if moved >= 15m, POI changed, or >= 60s elapsed
-        val movedSinceSave = if (lastSavedMs > 0) distanceMeters(lastSavedLat, lastSavedLon, lat, lon) else 999f
-        val poiChanged = poi.isNotEmpty() && poi != lastSavedPoi
-        if (movedSinceSave >= 15f || poiChanged || (nowMs - lastSavedMs) >= 60_000L) {
-            enqueueFix(loc, nowMs, coordSys, poi, aoi, floor, addr)
+        if (previous == null || distance[0] >= 28f || speed >= 0.9f) {
+            anchor = loc.latitude to loc.longitude
+            stillCount = 0
+            fastVehicleCount = if (speed > 5.5f) fastVehicleCount + 1 else 0
+            applyMotion(if (fastVehicleCount >= 2) Motion.MOVING_FAST else Motion.MOVING)
+        } else {
+            fastVehicleCount = 0
+            stillCount++
+            applyMotion(if (stillCount >= 3) Motion.IDLE_PRECISE else Motion.MOVING)
         }
     }
 
@@ -319,9 +230,6 @@ class AmapLocationTracker(
         qdb.enqueueEvent("location.fix", tsMs, payload)
         qdb.incrementTodayFixCount(todayStartMs())
 
-        lastSavedLat = loc.latitude
-        lastSavedLon = loc.longitude
-        if (poi.isNotEmpty()) lastSavedPoi = poi
         lastSavedMs = tsMs
 
         val label = when {
@@ -330,11 +238,11 @@ class AmapLocationTracker(
             addr.isNotEmpty() -> addr.takeLast(14)
             else -> String.format("%.4f, %.4f", loc.latitude, loc.longitude)
         }
-        Prefs.recordFixSummary(ctx, tsMs, "$label (±${loc.accuracy.toInt()}m)", currentMode.name.lowercase())
+        Prefs.recordFixSummary(ctx, tsMs, "$label (±${loc.accuracy.toInt()}m)", motion?.name?.lowercase() ?: "paused")
         onStateChanged()
     }
 
-    fun emitStatusHeartbeat(stateName: String) {
+    private fun emitStatusHeartbeat(stateName: String) {
         val qdb = QueueDb.get(ctx)
         val (qCount, _) = qdb.getQueueStats()
         val batt = BatteryHelper.read(ctx)
@@ -346,49 +254,6 @@ class AmapLocationTracker(
             if (batt.pct >= 0) put("batt_pct", batt.pct)
         }
         qdb.enqueueEvent("collector.status", System.currentTimeMillis(), payload)
-    }
-
-    private fun armMotionSensor() {
-        if (!motionArmed && sigMotionSensor != null) {
-            motionArmed = sensorManager?.requestTriggerSensor(sigMotionListener, sigMotionSensor) == true
-        }
-    }
-
-    private fun disarmMotionSensor() {
-        if (motionArmed && sigMotionSensor != null) {
-            try {
-                sensorManager?.cancelTriggerSensor(sigMotionListener, sigMotionSensor)
-            } catch (_: Exception) {
-            }
-            motionArmed = false
-        }
-    }
-
-    private fun registerWifiWatcher() {
-        if (wifiCallbackRegistered) return
-        try {
-            val req = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .build()
-            connManager?.registerNetworkCallback(req, wifiCallback)
-            wifiCallbackRegistered = true
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun unregisterWifiWatcher() {
-        if (!wifiCallbackRegistered) return
-        try {
-            connManager?.unregisterNetworkCallback(wifiCallback)
-        } catch (_: Exception) {
-        }
-        wifiCallbackRegistered = false
-    }
-
-    private fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
-        val res = FloatArray(1)
-        Location.distanceBetween(lat1, lon1, lat2, lon2, res)
-        return res[0]
     }
 
     private fun todayStartMs(): Long {

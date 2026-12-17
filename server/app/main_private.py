@@ -21,7 +21,7 @@ from .db import KnowMeDB
 from .journal import merge_journal_markdown, render_knowme_auto_block, write_journal_file_safely
 from .legacy_import import sync_legacy_lifelog_once
 from .llm_client import LLMClient
-from .mihealth_bridge import MiHealthBrowserAuth, sync_mihealth_to_knowme
+from .mihealth_bridge import MiHealthBrowserAuth, MiHealthSync
 from .schemas import PlaceLabelCreate, StayOverrideCreate
 from .spatial import compute_day_spatial_segments
 from .track import track_geojson
@@ -83,8 +83,9 @@ def create_private_app(
     store = db or KnowMeDB(cfg.db_path, report_tz=cfg.report_tz)
     amap = AmapClient(cfg.amap_web_service_key)
     llm = LLMClient(store)
-    mi_browser = MiHealthBrowserAuth(store)
-    worker = BackgroundWorker(cfg, store, amap, llm)
+    mi_sync = MiHealthSync(store, cfg.data_dir / "mihealth_cache.db")
+    mi_browser = MiHealthBrowserAuth(store, mi_sync)
+    worker = BackgroundWorker(cfg, store, amap, llm, mi_sync)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -386,8 +387,9 @@ def create_private_app(
 
     # ---- Xiaomi Health Real-Browser Interactive Login & Sync Endpoints ----
     @app.get("/api/v1/mihealth/status", dependencies=[Depends(require_private_auth)])
-    def mihealth_status() -> Dict[str, Any]:
-        return {"ok": True, **mi_browser.is_configured()}
+    def mihealth_status(response: Response, id: Optional[str] = None) -> Dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        return {"ok": True, **mi_browser.is_configured(), "sync": mi_sync.status(id)}
 
     @app.post("/api/v1/mihealth/browser/start", dependencies=[Depends(require_private_auth)])
     def mihealth_browser_start(body: BrowserStartReq) -> Dict[str, Any]:
@@ -406,8 +408,9 @@ def create_private_app(
         return mi_browser.refresh_view()
 
     @app.post("/api/v1/mihealth/sync", dependencies=[Depends(require_private_auth)])
-    def mihealth_manual_sync(days: int = Query(default=30, ge=1, le=365)) -> Dict[str, Any]:
-        return sync_mihealth_to_knowme(store, cfg.data_dir / "mihealth_cache.db", lookback_days=days)
+    def mihealth_manual_sync(days: int = Query(default=30, ge=1, le=365),
+                             background: bool = False) -> Dict[str, Any]:
+        return mi_sync.start(days, wait=not background)
 
     @app.api_route(
         "/_AMapService/{rest_of_path:path}",

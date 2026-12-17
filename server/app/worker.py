@@ -11,7 +11,7 @@ from .config import Settings
 from .db import KnowMeDB
 from .legacy_import import sync_legacy_lifelog_once
 from .llm_client import LLMClient
-from .mihealth_bridge import MIHEALTH_CFG, sync_mihealth_to_knowme
+from .mihealth_bridge import MIHEALTH_CFG, MiHealthSync
 from .spatial import compute_day_spatial_segments
 
 logger = logging.getLogger("knowme.worker")
@@ -20,7 +20,9 @@ logger = logging.getLogger("knowme.worker")
 class BackgroundWorker:
     """Single-instance background loop for legacy sync, MiHealth sync, dirty-day recompute, and daily backup."""
 
-    def __init__(self, settings: Settings, db: KnowMeDB, amap: AmapClient, llm: LLMClient):
+    def __init__(self, settings: Settings, db: KnowMeDB, amap: AmapClient, llm: LLMClient,
+                 mi_sync: MiHealthSync):
+        self.mi_sync = mi_sync
         self.settings = settings
         self.db = db
         self.amap = amap
@@ -57,11 +59,7 @@ class BackgroundWorker:
         if MIHEALTH_CFG.is_file() and (now_s - self._last_mihealth_sync_s >= 1800.0):
             self._last_mihealth_sync_s = now_s
             try:
-                sync_mihealth_to_knowme(
-                    self.db,
-                    self.settings.data_dir / "mihealth_cache.db",
-                    lookback_days=30,
-                )
+                self.mi_sync.start(30)
             except Exception as exc:
                 logger.warning("Periodic MiHealth sync failed: %s", exc)
 

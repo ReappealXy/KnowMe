@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Action, Blank, Panel, Readings, Switches, request } from "./common";
+import { Blank, Panel, Readings, Switches } from "./common";
+import { HealthSync } from "./HealthSync";
 import { cleanSleep, clock, duration, hour, minute, spanText, type Point, type RemoteDay } from "./day";
 import type { DurationFormat } from "../i18n";
 
@@ -65,10 +66,8 @@ export function Health({ remote, date, reload, format }: {
       ["步数", display(stats.steps)], ["活动热量",display(stats.active_kcal, " kcal")],
       ["最近心率", display(stats.hr_latest, " 次/分")]
     ]} />
-    <Panel title="睡眠分期" actions={<Action onClick={async () => {
-      await request("/api/remote/mihealth/sync?days=7", {}); reload();
-    }} done="已同步近七天数据">同步小米健康</Action>}>
-      {!mins ? <Blank>暂无睡眠记录。可在设置中绑定小米运动健康。</Blank> : <>
+    <Panel title="睡眠分期" actions={<HealthSync days={7} reload={reload}/>}>
+      {!mins ? <Blank>{remote ? "当天暂无睡眠记录，跨夜睡眠计入醒来的日期。" : "暂时无法读取当天的睡眠记录。"}</Blank> : <>
         <div className="km-spectrum">{stages.map(([name,m,color]) => m > 0 &&
           <div key={name} style={{width: 100 * m / mins + "%",background:color}} title={name + " · " + m + "分钟"} />)}</div>
         <div className="km-row">{stages.map(([name,m,color]) => <span key={name}>

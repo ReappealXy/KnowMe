@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRightLeft, ChevronDown, Cloud, Database, Monitor, ShieldCheck, Watch, type LucideIcon } from "lucide-react";
 import { km } from "../km";
+import { HealthSync } from "../knowme/HealthSync";
 import { startVisiblePolling } from "../visiblePolling";
 import { formatFileSize } from "./RestoreDialog";
 import "./KnowMeSettings.css";
@@ -88,9 +89,11 @@ function useTask() {
   return { run, busy, feedback };
 }
 
-function Group({title, icon: Icon, children}: {title: string; icon: LucideIcon; children: ReactNode}) {
+function Group({title, icon: Icon, children, onOpen}: {
+  title: string; icon: LucideIcon; children: ReactNode; onOpen?: (open: boolean) => void;
+}) {
   return (
-    <details className="km-settings-group">
+    <details className="km-settings-group" onToggle={event => onOpen?.(event.currentTarget.open)}>
       <summary>
         <span className="settings-row-icon"><Icon size={18} aria-hidden="true" /></span>
         {title}
@@ -396,6 +399,7 @@ interface MiView {
 
 function HealthSettings() {
   const {busy, run, feedback} = useTask();
+  const [open, setOpen] = useState(false);
   const [image, setImage] = useState("");
   const [notice, setNotice] = useState("");
   const session = useRef(0);
@@ -440,16 +444,13 @@ function HealthSettings() {
     return "";
   });
   return (
-    <Group title="小米运动健康" icon={Watch}>
+    <Group title="小米运动健康" icon={Watch} onOpen={setOpen}>
       <fieldset disabled={busy} className="km-settings-body">
         <div className="km-setting-line">
           {viewing ? <Action onClick={() => { ++session.current; setImage(""); setNotice(""); }}>关闭扫码画面</Action> : <>
             <Action onClick={status}>查询绑定状态</Action>
             <Action onClick={start}>扫码绑定</Action>
-            <Action onClick={() => run(async () => {
-              await request("/api/remote/mihealth/sync?days=30", {});
-              return "已同步近 30 天健康数据";
-            })}>同步近 30 天</Action>
+            {open && <HealthSync days={30}/>}
           </>}
         </div>
         {notice && <p className="km-setting-note" role="status">{notice}</p>}
