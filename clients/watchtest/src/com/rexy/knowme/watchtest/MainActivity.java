@@ -17,6 +17,7 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Dial dial;
     private Button action;
+    private TextView more;
     private TextView title, detail, hint;
     private boolean waiting, sentToBack, awaitingFocus;
     private float scale;
@@ -27,7 +28,13 @@ public final class MainActivity extends Activity {
         Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
         scale = Math.min(bounds.width(), bounds.height()) / 480f;
         dial = new Dial();
-        label(91, 24, MINT).setText("知我   /   心率测试");
+        more = label(87, 27, MINT);
+        more.setLayoutParams(position(300, 84, 87));
+        more.setText("更多健康测试  ›");
+        more.setOnClickListener(v -> {
+            if (!HeartTest.running && !waiting)
+                startActivity(new Intent(this, ProbeActivity.class));
+        });
         title = label(178, 44, Color.WHITE);
         detail = label(237, 27, 0xffd1eae4);
         hint = label(279, 24, 0xffa4c6bf);
@@ -131,6 +138,8 @@ public final class MainActivity extends Activity {
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             boolean active = HeartTest.running;
+            more.setText(active ? "知我   /   心率测试" : "更多健康测试  ›");
+            more.setEnabled(!active && !waiting);
             int elapsed = active ? HeartTest.elapsed() : 0;
             boolean initial = HeartTest.status.isEmpty();
             boolean firstPhase = elapsed < HeartTest.FOREGROUND_SECONDS;
