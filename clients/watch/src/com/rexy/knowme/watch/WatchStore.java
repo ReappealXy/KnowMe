@@ -9,6 +9,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -154,6 +155,10 @@ final class WatchStore {
         return THEME_AUTO.equals(pref) ? sceneTheme : pref;
     }
 
+    static WatchPalette appPalette(Context ctx) {
+        return WatchPalette.forTheme(resolveTheme(ctx, THEME_DEEP_SEA));
+    }
+
     static String fontStyle(Context ctx) {
         return sp(ctx).getString("font_style", FONT_SERIF);
     }
@@ -212,6 +217,7 @@ final class WatchStore {
     }
 
     static boolean canTrigger(Context ctx, String sceneKey) {
+        if (isQuiet(ctx)) return false;
         SharedPreferences p = sp(ctx);
         String today = todayKey();
         int count = today.equals(p.getString("push_day", "")) ? p.getInt("push_count", 0) : 0;
@@ -221,22 +227,30 @@ final class WatchStore {
         return (System.currentTimeMillis() - lastMs) >= cooldownMs;
     }
 
-    static void recordTrigger(Context ctx, String sceneKey) {
+    static void recordTrigger(Context ctx, String sceneKey, String theme) {
         SharedPreferences p = sp(ctx);
         String today = todayKey();
         int count = today.equals(p.getString("push_day", "")) ? p.getInt("push_count", 0) : 0;
         p.edit()
+            .putInt("cursor_" + theme, nextCursor(p, theme))
             .putString("push_day", today)
             .putInt("push_count", count + 1)
             .putLong("last_trigger_" + sceneKey, System.currentTimeMillis())
             .apply();
     }
 
-    static boolean hasLateNightFiredToday(Context ctx) {
-        return todayKey().equals(sp(ctx).getString("late_night_day", ""));
+    static boolean isQuiet(Context ctx) {
+        return System.currentTimeMillis() < sp(ctx).getLong("quiet_until_ms", 0L);
     }
-    static void markLateNightFiredToday(Context ctx) {
-        sp(ctx).edit().putString("late_night_day", todayKey()).apply();
+
+    static void quietForNight(Context ctx) {
+        long until = NightWindow.quietUntil(ZonedDateTime.now(), lateNightMinutes(ctx));
+        if (until > 0L) sp(ctx).edit().putLong("quiet_until_ms", until).apply();
+    }
+
+    static boolean hasLateNightFiredToday(Context ctx) {
+        // v1.0.1 also recorded this timestamp, so no data migration is necessary.
+        return NightWindow.sameNight(ZonedDateTime.now(), sp(ctx).getLong("last_trigger_late_night", 0L));
     }
 
     static List<Quote> loadQuotes(Context ctx) {
@@ -266,29 +280,26 @@ final class WatchStore {
         return list;
     }
 
-    static void addCustomQuote(Context ctx, String theme, String text) {
-        if (text == null || text.trim().isEmpty()) return;
-        JSONArray arr;
+    static boolean addCustomQuote(Context ctx, String theme, String text) {
+        if (text == null || text.trim().isEmpty()) return false;
         try {
-            String raw = sp(ctx).getString("custom_quotes_json", "[]");
-            arr = new JSONArray(raw);
-        } catch (JSONException e) {
-            arr = new JSONArray();
-        }
-        JSONArray next = new JSONArray();
-        try {
+            JSONArray arr = new JSONArray(sp(ctx).getString("custom_quotes_json", "[]"));
+            JSONArray next = new JSONArray();
             JSONObject obj = new JSONObject();
-            obj.put("id", "c_" + System.currentTimeMillis());
+            obj.put("id", "c_" + java.util.UUID.randomUUID());
             obj.put("theme", theme);
             obj.put("text", text.trim());
             obj.put("author", "我的记录");
             obj.put("fav", true);
             next.put(obj);
-            for (int i = 0; i < arr.length() && i < 40; i++) {
+            for (int i = 0; i < arr.length(); i++) {
                 next.put(arr.get(i));
             }
-        } catch (JSONException ignored) {}
-        sp(ctx).edit().putString("custom_quotes_json", next.toString()).apply();
+            return sp(ctx).edit().putString("custom_quotes_json", next.toString()).commit();
+        } catch (JSONException e) {
+            // Keep the original library if parsing fails.
+            return false;
+        }
     }
 
     static void deleteCustomQuote(Context ctx, String id) {
@@ -319,6 +330,14 @@ final class WatchStore {
     }
 
     static Quote pickQuoteForTheme(Context ctx, String theme) {
+        return selectQuote(ctx, theme, true);
+    }
+
+    static Quote peekQuoteForTheme(Context ctx, String theme) {
+        return selectQuote(ctx, theme, false);
+    }
+
+    private static Quote selectQuote(Context ctx, String theme, boolean advance) {
         List<Quote> all = loadQuotes(ctx);
         List<Quote> matched = new ArrayList<>();
         for (Quote q : all) {
@@ -326,9 +345,14 @@ final class WatchStore {
         }
         if (matched.isEmpty()) matched = all;
         int idx = sp(ctx).getInt("cursor_" + theme, 0);
-        Quote picked = matched.get(Math.abs(idx) % matched.size());
-        sp(ctx).edit().putInt("cursor_" + theme, (idx + 1) % matched.size()).apply();
+        Quote picked = matched.get(Math.floorMod(idx, matched.size()));
+        if (advance) sp(ctx).edit().putInt("cursor_" + theme, nextCursor(sp(ctx), theme)).apply();
         return picked;
+    }
+
+    private static int nextCursor(SharedPreferences prefs, String theme) {
+        int current = prefs.getInt("cursor_" + theme, 0);
+        return current == Integer.MAX_VALUE ? 0 : current + 1;
     }
 
     static String themeName(String theme) {

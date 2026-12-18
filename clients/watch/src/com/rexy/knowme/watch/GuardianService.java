@@ -21,9 +21,12 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
+import com.rexy.knowme.watch.GuardianRules.Motion;
+import com.rexy.knowme.watch.GuardianRules.Scene;
+import com.rexy.knowme.watch.GuardianRules.Wear;
+
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -42,17 +45,19 @@ public final class GuardianService extends Service {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static GuardianService instance;
 
-    private WindowSampler activeSampler;
-    private ContinuousMonitor continuousMonitor;
-    private boolean prevWindowActive;
-    private int prevWindowBpm;
+    private final GuardianRules rules = new GuardianRules();
+    private Sampler sampler;
 
     static void startGuardian(Context ctx) {
         Context app = ctx.getApplicationContext();
         WatchStore.setGuardianEnabled(app, true);
         try {
-            app.startForegroundService(new Intent(app, GuardianService.class));
+            if (!CardNotifier.canPost(app)
+                    || app.startForegroundService(new Intent(app, GuardianService.class)) == null) {
+                stopGuardian(app);
+            }
         } catch (RuntimeException e) {
+            stopGuardian(app);
             Log.w(TAG, "startGuardian blocked: " + e.getClass().getSimpleName());
         }
     }
@@ -76,8 +81,11 @@ public final class GuardianService extends Service {
         Context app = ctx.getApplicationContext();
         if (!WatchStore.isGuardianEnabled(app)) return;
         if (instance != null && alive) {
-            instance.runSingleWindow();
+            if (!WatchStore.MODE_SENSITIVE.equals(WatchStore.guardMode(app)) && instance.sampler == null) {
+                instance.startSampling(false);
+            }
         } else {
+            WatchStore.setGuardianEnabled(app, false);
             Log.w(TAG, "periodic alarm arrived while service inactive");
         }
     }
@@ -96,7 +104,7 @@ public final class GuardianService extends Service {
             Notification note = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_knowme_watch)
                 .setContentTitle("知我 · 守护中")
-                .setContentText(modeDesc + " · 阈值 > " + WatchStore.hrThreshold(this) + " bpm")
+                .setContentText(modeDesc + " · 阈值 ≥ " + WatchStore.hrThreshold(this) + " bpm")
                 .setContentIntent(open)
                 .setOngoing(true)
                 .build();
@@ -106,8 +114,12 @@ public final class GuardianService extends Service {
                 startForeground(NOTE_ID, note);
             }
             alive = true;
-            configureMode();
+            cancelAlarm(this);
+            stopSamplingAll();
+            WatchStore.saveLastCheck(this, 0, "等待首次采样");
+            startSampling(WatchStore.MODE_SENSITIVE.equals(WatchStore.guardMode(this)));
         } catch (RuntimeException e) {
+            WatchStore.setGuardianEnabled(this, false);
             alive = false;
             Log.w(TAG, "GuardianService start error: " + e.getClass().getSimpleName());
             stopSelf();
@@ -115,130 +127,78 @@ public final class GuardianService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void configureMode() {
+    private void startSampling(boolean continuous) {
+        try {
+            if (WatchStore.isGuardianEnabled(this) && CardNotifier.canPost(this)) {
+                sampler = new Sampler(continuous);
+                if (sampler.begin()) return;
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "sensor startup failed: " + e.getClass().getSimpleName());
+        }
+        blocked();
+    }
+
+    private void blocked() {
+        alive = false;
+        WatchStore.setGuardianEnabled(this, false);
         stopSamplingAll();
-        String mode = WatchStore.guardMode(this);
-        Log.i(TAG, "GuardianService active mode=" + mode);
-        if (WatchStore.MODE_SENSITIVE.equals(mode)) {
-            cancelAlarm(this);
-            continuousMonitor = new ContinuousMonitor(this);
-            continuousMonitor.start();
-        } else {
-            runSingleWindow();
-        }
+        cancelAlarm(this);
+        stopSelf();
     }
 
-    private void runSingleWindow() {
-        if (!WatchStore.isGuardianEnabled(this)) return;
-        if (activeSampler != null) activeSampler.abort();
-        activeSampler = new WindowSampler(this);
-        activeSampler.begin();
-    }
-
-    private void evaluateWindowResult(int medianBpm, int sampleCount, String offbody, boolean activeMotion) {
-        boolean onBody = !"离腕".equals(offbody);
-        String motionLabel = !onBody ? "离腕 · 静默中" : (activeMotion ? "在腕 · 活动中" : "在腕 · 静坐平稳");
-        if (onBody && medianBpm > 0) {
-            if (!activeMotion && medianBpm >= WatchStore.hrThreshold(this)) {
-                motionLabel = "在腕 · 静坐心率偏高";
-            }
-            WatchStore.saveLastCheck(this, medianBpm, motionLabel);
-        } else {
-            WatchStore.saveLastCheck(this, WatchStore.lastBpm(this), motionLabel);
+    private void evaluate(Wear wear, Motion motion, int bpm, boolean continuous) {
+        if (!alive || !WatchStore.isGuardianEnabled(this)) return;
+        if (!CardNotifier.canPost(this)) {
+            blocked();
+            return;
         }
+        int threshold = WatchStore.hrThreshold(this);
+        String label;
+        if (wear == Wear.OFF) label = "离腕 · 静默中";
+        else if (wear != Wear.ON) label = "佩戴状态未知";
+        else if (bpm <= 0) label = "在腕 · 等待心率";
+        else if (motion == Motion.UNKNOWN) label = "在腕 · 动静未知";
+        else if (motion == Motion.ACTIVE) label = "在腕 · 活动中";
+        else label = bpm >= threshold ? "在腕 · 静坐心率偏高" : "在腕 · 静坐平稳";
+        WatchStore.saveLastCheck(this, wear == Wear.ON ? bpm : 0, label);
 
-        Log.i(TAG, "window done samples=" + sampleCount + " onBody=" + onBody + " active=" + activeMotion);
-
-        if (onBody) {
-            PowerManager pm = getSystemService(PowerManager.class);
-            boolean interactive = pm != null && pm.isInteractive();
-
-            // 1) Resting heart-rate spike / anxiety detection
-            if (WatchStore.anxietyEnabled(this) && !activeMotion
-                    && medianBpm >= WatchStore.hrThreshold(this)
-                    && WatchStore.canTrigger(this, "hr_spike")) {
-                WatchStore.recordTrigger(this, "hr_spike");
-                WatchStore.Quote q = WatchStore.pickQuoteForTheme(this, WatchStore.THEME_DEEP_SEA);
-                CardNotifier.showCard(
-                    this,
-                    WatchStore.THEME_DEEP_SEA,
-                    medianBpm + " bpm · 坐着没动，心跳快了",
-                    q.id,
-                    q.text,
-                    q.author,
-                    medianBpm,
-                    true,
-                    true
-                );
-            }
-            // 2) Late-night awake gentle reminder (only when active or interactive -> never wake sleeper!)
-            else if (WatchStore.lateNightEnabled(this)
-                    && isLateNightWindow(WatchStore.lateNightMinutes(this))
-                    && (activeMotion || interactive)
-                    && !WatchStore.hasLateNightFiredToday(this)
-                    && WatchStore.canTrigger(this, "late_night")) {
-                WatchStore.markLateNightFiredToday(this);
-                WatchStore.recordTrigger(this, "late_night");
-                WatchStore.Quote q = WatchStore.pickQuoteForTheme(this, WatchStore.THEME_MIDNIGHT);
-                Calendar cal = Calendar.getInstance();
-                String hhmm = String.format(java.util.Locale.US, "%02d:%02d",
-                    cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
-                String kicker = medianBpm > 0
-                    ? (hhmm + " · " + medianBpm + " bpm 还未入眠")
-                    : (hhmm + " · 深夜还未入眠");
-                CardNotifier.showCard(
-                    this,
-                    WatchStore.THEME_MIDNIGHT,
-                    kicker,
-                    q.id,
-                    q.text,
-                    q.author,
-                    medianBpm,
-                    false,
-                    true
-                );
-            }
-            // 3) Post-activity calm down
-            else if (prevWindowActive && !activeMotion && medianBpm > 0
-                    && medianBpm < WatchStore.hrThreshold(this)
-                    && WatchStore.canTrigger(this, "sunset_rest")) {
-                WatchStore.recordTrigger(this, "sunset_rest");
-                WatchStore.Quote q = WatchStore.pickQuoteForTheme(this, WatchStore.THEME_SUNSET);
-                String kicker = prevWindowBpm > medianBpm + 8
-                    ? (medianBpm + " bpm · 从 " + prevWindowBpm + " 安静下来")
-                    : (medianBpm + " bpm · 刚刚静下来");
-                CardNotifier.showCard(
-                    this,
-                    WatchStore.THEME_SUNSET,
-                    kicker,
-                    q.id,
-                    q.text,
-                    q.author,
-                    medianBpm,
-                    false,
-                    true
-                );
-            }
+        Calendar now = Calendar.getInstance();
+        int minutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        boolean night = NightWindow.contains(WatchStore.lateNightMinutes(this), minutes);
+        PowerManager pm = getSystemService(PowerManager.class);
+        boolean interactive = pm != null && pm.isInteractive();
+        boolean nightDue = night && interactive && WatchStore.lateNightEnabled(this)
+            && !WatchStore.hasLateNightFiredToday(this) && WatchStore.canTrigger(this, "late_night");
+        int previous = rules.previousActiveBpm();
+        Scene scene = rules.evaluate(wear, motion, bpm, threshold, continuous, night, interactive,
+            nightDue, WatchStore.anxietyEnabled(this));
+        String key, theme, kicker;
+        switch (scene) {
+            case NIGHT:
+                key = "late_night";
+                theme = WatchStore.THEME_MIDNIGHT;
+                kicker = WatchStore.formatMinutes(minutes)
+                    + (bpm > 0 ? " · " + bpm + " bpm" : "") + " · 夜深了";
+                break;
+            case SPIKE:
+                key = "hr_spike";
+                theme = WatchStore.THEME_DEEP_SEA;
+                kicker = bpm + " bpm · 坐着没动，心跳快了";
+                break;
+            case RECOVERY:
+                key = "sunset_rest";
+                theme = WatchStore.THEME_SUNSET;
+                kicker = bpm + " bpm · 从 " + previous + " 安静下来";
+                break;
+            default: return;
         }
-        prevWindowActive = activeMotion;
-        if (medianBpm > 0) prevWindowBpm = medianBpm;
-
-        // Schedule next low-power wakeup
-        if (WatchStore.isGuardianEnabled(this)
-                && !WatchStore.MODE_SENSITIVE.equals(WatchStore.guardMode(this))) {
-            int intervalMin = WatchStore.guardIntervalMinutes(WatchStore.guardMode(this));
-            scheduleNextAlarm(this, intervalMin);
+        if (!WatchStore.canTrigger(this, key)) return;
+        WatchStore.Quote q = WatchStore.peekQuoteForTheme(this, theme);
+        if (CardNotifier.showCard(this, theme, kicker, q.id, q.text, q.author, bpm,
+                scene == Scene.SPIKE, true)) {
+            WatchStore.recordTrigger(this, key, theme);
         }
-    }
-
-    private static boolean isLateNightWindow(int startMinutes) {
-        Calendar cal = Calendar.getInstance();
-        int nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
-        int endMin = 4 * 60; // 04:00 AM cutoff
-        if (startMinutes >= 12 * 60) {
-            return nowMin >= startMinutes || nowMin <= endMin;
-        }
-        return nowMin >= startMinutes && nowMin <= endMin;
     }
 
     private static void scheduleNextAlarm(Context app, int intervalMinutes) {
@@ -272,14 +232,8 @@ public final class GuardianService extends Service {
     }
 
     private void stopSamplingAll() {
-        if (activeSampler != null) {
-            activeSampler.abort();
-            activeSampler = null;
-        }
-        if (continuousMonitor != null) {
-            continuousMonitor.stop();
-            continuousMonitor = null;
-        }
+        if (sampler != null) sampler.stop();
+        rules.reset();
     }
 
     @Override public void onDestroy() {
@@ -298,185 +252,118 @@ public final class GuardianService extends Service {
         return null;
     }
 
-    /** 20-second low-power sampling window; releases all sensors and WakeLock immediately upon finish. */
-    private final class WindowSampler implements SensorEventListener {
-        private final Context app;
-        private final long startNanos = SystemClock.elapsedRealtimeNanos();
-        private final List<Integer> hrSamples = new ArrayList<>();
-        private SensorManager sensors;
+    /** A finite window releases everything after 20 s. Continuous mode uses sensor callbacks. */
+    private final class Sampler implements SensorEventListener {
+        private final boolean continuous;
+        private final SensorManager sensors = getSystemService(SensorManager.class);
+        private final List<Integer> heartRates = new ArrayList<>();
+        private final Runnable timeout = this::onTimeout;
         private PowerManager.WakeLock wakeLock;
-        private String offbody = "未知";
-        private float minMag = Float.MAX_VALUE, maxMag = 0f;
+        private Wear wear = Wear.UNKNOWN;
+        private long validFrom = SystemClock.elapsedRealtimeNanos();
+        private long lastHeart, lastAccel, lastMovement;
+        private float minMag = Float.MAX_VALUE, maxMag;
         private int accCount;
-        private boolean done;
-        private final Runnable finishTask = this::finish;
 
-        WindowSampler(Context app) { this.app = app; }
+        Sampler(boolean continuous) { this.continuous = continuous; }
 
-        void begin() {
-            PowerManager pm = app.getSystemService(PowerManager.class);
-            if (pm != null) {
+        boolean begin() {
+            if (sensors == null) return false;
+            if (!continuous) {
+                PowerManager pm = getSystemService(PowerManager.class);
+                if (pm == null) return false;
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KnowMe:GuardianWindow");
                 wakeLock.acquire((SAMPLE_SECONDS + 8) * 1000L);
             }
-            sensors = app.getSystemService(SensorManager.class);
-            if (sensors != null) {
-                Sensor hr = sensors.getDefaultSensor(Sensor.TYPE_HEART_RATE, true);
-                if (hr == null) hr = sensors.getDefaultSensor(Sensor.TYPE_HEART_RATE);
-                if (hr != null) tryRegister(hr);
-                Sensor ob = sensors.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT);
-                if (ob != null) tryRegister(ob);
-                Sensor acc = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-                if (acc != null) tryRegister(acc);
-            }
-            MAIN.postDelayed(finishTask, SAMPLE_SECONDS * 1000L);
+            Sensor hr = sensors.getDefaultSensor(Sensor.TYPE_HEART_RATE, true);
+            if (hr == null) hr = sensors.getDefaultSensor(Sensor.TYPE_HEART_RATE);
+            Sensor wrist = sensors.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT, true);
+            if (wrist == null) wrist = sensors.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT);
+            if (!register(hr) || !register(wrist)
+                    || !register(sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))) return false;
+            MAIN.postDelayed(timeout, SAMPLE_SECONDS * 1000L);
+            return true;
         }
 
-        private void tryRegister(Sensor s) {
-            try {
-                sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_NORMAL);
-            } catch (RuntimeException ignored) {}
+        private boolean register(Sensor sensor) {
+            return sensor != null && sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL);
         }
 
         @Override public void onSensorChanged(SensorEvent e) {
-            if (done || e == null || e.sensor == null || e.values == null || e.values.length == 0) return;
+            if (sampler != this || e.values.length == 0) return;
+            float value = e.values[0];
             int type = e.sensor.getType();
-            if (type == Sensor.TYPE_HEART_RATE) {
-                if (e.timestamp < startNanos) return;
-                if (e.accuracy > SensorManager.SENSOR_STATUS_UNRELIABLE
-                        && Float.isFinite(e.values[0]) && e.values[0] > 30f && e.values[0] < 220f) {
-                    hrSamples.add(Math.round(e.values[0]));
+            if (type == Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT) {
+                wear = value == 1f ? Wear.ON : value == 0f ? Wear.OFF : Wear.UNKNOWN;
+                if (wear != Wear.ON) {
+                    rules.reset();
+                    validFrom = SystemClock.elapsedRealtimeNanos();
+                    heartRates.clear();
+                    lastMovement = lastAccel = 0;
+                    minMag = Float.MAX_VALUE;
+                    maxMag = accCount = 0;
+                    WatchStore.saveLastCheck(GuardianService.this, 0,
+                        wear == Wear.OFF ? "离腕 · 静默中" : "佩戴状态未知");
                 }
-            } else if (type == Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT) {
-                offbody = e.values[0] != 0f ? "在腕" : "离腕";
-            } else if (type == Sensor.TYPE_ACCELEROMETER && e.values.length >= 3) {
-                float mag = (float) Math.sqrt(
-                    e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
-                if (Float.isFinite(mag)) {
-                    accCount++;
-                    if (mag < minMag) minMag = mag;
-                    if (mag > maxMag) maxMag = mag;
+                return;
+            }
+            if (wear == Wear.OFF || e.timestamp < validFrom) return;
+            if (type == Sensor.TYPE_ACCELEROMETER && e.values.length >= 3 && e.timestamp > lastAccel) {
+                float mag = (float) Math.sqrt(value * value
+                    + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
+                if (!Float.isFinite(mag)) return;
+                if (continuous && e.timestamp - lastAccel > 2_000_000_000L) accCount = 0;
+                lastAccel = e.timestamp;
+                accCount++;
+                minMag = Math.min(minMag, mag);
+                maxMag = Math.max(maxMag, mag);
+                if (Math.abs(mag - 9.8f) > 2.4f) lastMovement = e.timestamp;
+            } else if (type == Sensor.TYPE_HEART_RATE && e.timestamp > lastHeart) {
+                lastHeart = e.timestamp;
+                if (e.accuracy <= SensorManager.SENSOR_STATUS_UNRELIABLE
+                        || !Float.isFinite(value) || value <= 30f || value >= 220f) {
+                    if (continuous) rules.reset();
+                    return;
+                }
+                int bpm = Math.round(value);
+                if (continuous) {
+                    MAIN.removeCallbacks(timeout);
+                    MAIN.postDelayed(timeout, SAMPLE_SECONDS * 1000L);
+                    long now = SystemClock.elapsedRealtimeNanos();
+                    boolean moving = lastMovement > 0 && now - lastMovement < 12_000_000_000L;
+                    int count = now - lastAccel > 2_000_000_000L ? 0 : accCount;
+                    evaluate(wear, GuardianRules.motion(count, moving), bpm, true);
+                } else {
+                    heartRates.add(bpm);
                 }
             }
         }
 
         @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
-        void abort() {
-            if (done) return;
-            done = true;
-            MAIN.removeCallbacks(finishTask);
-            cleanup();
-        }
-
-        private void finish() {
-            if (done) return;
-            done = true;
-            cleanup();
-            activeSampler = null;
-
-            int median = 0;
-            if (!hrSamples.isEmpty()) {
-                Collections.sort(hrSamples);
-                median = hrSamples.get(hrSamples.size() / 2);
+        private void onTimeout() {
+            if (sampler != this) return;
+            if (continuous) {
+                // No fresh heart-rate event. A night reminder can still be due.
+                MAIN.postDelayed(timeout, SAMPLE_SECONDS * 1000L);
+                evaluate(wear, Motion.UNKNOWN, 0, true);
+                return;
             }
-            boolean activeMotion = accCount > 0 && (maxMag - minMag) > 2.2f;
-            evaluateWindowResult(median, hrSamples.size(), offbody, activeMotion);
-        }
-
-        private void cleanup() {
-            if (sensors != null) {
-                try { sensors.unregisterListener(this); } catch (RuntimeException ignored) {}
-                sensors = null;
+            stop();
+            Motion motion = GuardianRules.motion(accCount, maxMag - minMag > 2.2f);
+            Log.i(TAG, "window done samples=" + heartRates.size() + " wear=" + wear + " motion=" + motion);
+            evaluate(wear, motion, GuardianRules.median(heartRates), false);
+            if (alive && WatchStore.isGuardianEnabled(GuardianService.this)) {
+                String mode = WatchStore.guardMode(GuardianService.this);
+                scheduleNextAlarm(GuardianService.this, WatchStore.guardIntervalMinutes(mode));
             }
-            if (wakeLock != null) {
-                try { if (wakeLock.isHeld()) wakeLock.release(); } catch (RuntimeException ignored) {}
-                wakeLock = null;
-            }
-        }
-    }
-
-    /** Continuous wake-up HR monitor for "Sensitive" mode (seconds-level spike detection). */
-    private final class ContinuousMonitor implements SensorEventListener {
-        private final Context app;
-        private SensorManager sensors;
-        private boolean onBody = true;
-        private int consecutiveHigh;
-        private long lastMotionSpikeMs;
-
-        ContinuousMonitor(Context app) { this.app = app; }
-
-        void start() {
-            sensors = app.getSystemService(SensorManager.class);
-            if (sensors == null) return;
-            Sensor hr = sensors.getDefaultSensor(Sensor.TYPE_HEART_RATE, true);
-            if (hr == null) hr = sensors.getDefaultSensor(Sensor.TYPE_HEART_RATE);
-            if (hr != null) tryReg(hr);
-            Sensor ob = sensors.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT);
-            if (ob != null) tryReg(ob);
-            Sensor acc = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            if (acc != null) tryReg(acc);
-        }
-
-        private void tryReg(Sensor s) {
-            try {
-                sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_NORMAL);
-            } catch (RuntimeException ignored) {}
         }
 
         void stop() {
-            if (sensors != null) {
-                try { sensors.unregisterListener(this); } catch (RuntimeException ignored) {}
-                sensors = null;
-            }
+            MAIN.removeCallbacks(timeout);
+            sampler = null;
+            if (sensors != null) sensors.unregisterListener(this);
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         }
-
-        @Override public void onSensorChanged(SensorEvent e) {
-            if (e == null || e.sensor == null || e.values == null || e.values.length == 0) return;
-            int type = e.sensor.getType();
-            if (type == Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT) {
-                onBody = e.values[0] != 0f;
-                if (!onBody) {
-                    consecutiveHigh = 0;
-                    WatchStore.saveLastCheck(app, WatchStore.lastBpm(app), "离腕 · 静默中");
-                }
-            } else if (type == Sensor.TYPE_ACCELEROMETER && e.values.length >= 3) {
-                float mag = (float) Math.sqrt(
-                    e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
-                if (Math.abs(mag - 9.8f) > 2.4f) {
-                    lastMotionSpikeMs = SystemClock.elapsedRealtime();
-                }
-            } else if (type == Sensor.TYPE_HEART_RATE) {
-                if (!onBody || e.accuracy <= SensorManager.SENSOR_STATUS_UNRELIABLE) return;
-                if (!Float.isFinite(e.values[0]) || e.values[0] <= 30f || e.values[0] >= 220f) return;
-                int bpm = Math.round(e.values[0]);
-                boolean recentlyMoving = (SystemClock.elapsedRealtime() - lastMotionSpikeMs) < 12_000L;
-                int threshold = WatchStore.hrThreshold(app);
-                WatchStore.saveLastCheck(app, bpm, recentlyMoving ? "在腕 · 活动中" : "在腕 · 敏锐守护");
-                if (!recentlyMoving && bpm >= threshold && WatchStore.anxietyEnabled(app)) {
-                    consecutiveHigh++;
-                    if (consecutiveHigh >= 3 && WatchStore.canTrigger(app, "hr_spike")) {
-                        consecutiveHigh = 0;
-                        WatchStore.recordTrigger(app, "hr_spike");
-                        WatchStore.Quote q = WatchStore.pickQuoteForTheme(app, WatchStore.THEME_DEEP_SEA);
-                        CardNotifier.showCard(
-                            app,
-                            WatchStore.THEME_DEEP_SEA,
-                            bpm + " bpm · 坐着没动，心跳快了",
-                            q.id,
-                            q.text,
-                            q.author,
-                            bpm,
-                            true,
-                            true
-                        );
-                    }
-                } else {
-                    consecutiveHigh = 0;
-                }
-            }
-        }
-
-        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
     }
 }

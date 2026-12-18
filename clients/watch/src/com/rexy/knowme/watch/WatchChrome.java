@@ -13,8 +13,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -24,6 +22,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -36,38 +35,125 @@ import android.widget.TextView;
  * - Precision instrument dial stepper for HR threshold
  */
 final class WatchChrome {
-    static final int DARK = 0xff051011;
-    static final int CARD = 0xd0112424;
-    static final int MINT = 0xff78edc8;
-    static final int SUB = 0xff9bbdb6;
-    static final int BODY = 0xffe4f5f1;
     static final int WARN = 0xffffc982;
 
     private static long lastTickMs;
 
+    static FrameLayout.LayoutParams centeredPanel(float scale, int height480) {
+        int height = Math.round(height480 * scale);
+        int width = RoundScreen.safeWidth(Math.round(480 * scale), height);
+        return new FrameLayout.LayoutParams(width, height, Gravity.CENTER);
+    }
+
+    /** A nested group whose children move separately (font choices or quotes). */
+    static final class RowGroup extends LinearLayout {
+        RowGroup(Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER_HORIZONTAL);
+        }
+    }
+
+    static final class RoundList extends ScrollView {
+        private final float scale;
+
+        RoundList(Context context, float scale) {
+            super(context);
+            this.scale = scale;
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            updateRows();
+        }
+
+        @Override protected void onScrollChanged(int x, int y, int oldX, int oldY) {
+            super.onScrollChanged(x, y, oldX, oldY);
+            updateRows();
+        }
+
+        private void updateRows() {
+            if (getChildCount() == 0 || getHeight() == 0) return;
+            fitRows((LinearLayout) getChildAt(0), -getScrollY() - getHeight() / 2f);
+        }
+
+        private void fitRows(LinearLayout rows, float origin) {
+            for (int i = 0; i < rows.getChildCount(); i++) {
+                View row = rows.getChildAt(i);
+                if (row.getVisibility() != VISIBLE || row.getWidth() <= 1) continue;
+                float top = origin + row.getTop();
+                if (top > getHeight() / 2f) break;
+                if (top + row.getHeight() < -getHeight() / 2f) continue;
+                if (row instanceof RowGroup) {
+                    fitRows((RowGroup) row, top);
+                    continue;
+                }
+                float distance = Math.abs(top + row.getHeight() / 2f);
+                if (row.getHeight() > 170 * scale) {
+                    // Long custom quotes scroll through a fixed reading window.
+                    // Scaling the whole paragraph would shrink it to a dot.
+                    int halfWidth = Math.round(144 * scale);
+                    int halfHeight = Math.round(140 * scale);
+                    int mid = row.getWidth() / 2;
+                    row.setClipBounds(new android.graphics.Rect(mid - halfWidth, Math.round(-top) - halfHeight,
+                        mid + halfWidth, Math.round(-top) + halfHeight));
+                    continue;
+                }
+                float factor = RoundScreen.rowScale(row.getWidth(), row.getHeight(), distance, scale);
+                row.setScaleX(factor);
+                row.setScaleY(factor);
+                row.setAlpha(Math.max(0f, Math.min(1f, (182f - distance / scale) / 48f)));
+            }
+        }
+    }
+
+    static void attachRoundList(FrameLayout root, ScrollView scroll, LinearLayout content, float scale) {
+        boolean list = scroll instanceof RoundList;
+        if (list) {
+            content.setPadding(0, Math.round(24 * scale), 0, Math.round(76 * scale));
+            // Isolate the button press animation from the list's own scale.
+            for (int i = 0; i < content.getChildCount(); i++) {
+                View child = content.getChildAt(i);
+                if (!child.isClickable()) continue;
+                LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) child.getLayoutParams();
+                FrameLayout slot = new FrameLayout(root.getContext());
+                content.removeViewAt(i);
+                slot.addView(child, new FrameLayout.LayoutParams(params.width, params.height));
+                content.addView(slot, i, params);
+            }
+        } else {
+            int pad = Math.round(12 * scale);
+            content.setPadding(0, pad, 0, pad);
+        }
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(Math.round((list ? 36 : 24) * scale));
+        scroll.addView(content, new ScrollView.LayoutParams(
+            ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, list ? new FrameLayout.LayoutParams(
+            Math.round(RoundScreen.LIST_WIDTH * scale), Math.round(RoundScreen.LIST_HEIGHT * scale),
+            Gravity.CENTER) : centeredPanel(scale, RoundScreen.DIALOG_HEIGHT));
+    }
+
     static void tickHaptic(View v, boolean boundary) {
-        if (v == null || !WatchStore.crownHapticEnabled(v.getContext())) return;
+        if (v == null) return;
         long now = SystemClock.uptimeMillis();
         if (!boundary && now - lastTickMs < 42L) return;
         lastTickMs = now;
 
-        int flags = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING;
         if (boundary) {
-            v.performHapticFeedback(HapticFeedbackConstants.REJECT, flags);
+            v.performHapticFeedback(HapticFeedbackConstants.REJECT);
         } else if (Build.VERSION.SDK_INT >= 34) {
-            v.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK, flags);
+            v.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK);
         } else {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK, flags);
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         }
+    }
 
-        // Crisp linear motor fallback so rotary feel is unmistakably tactile on HyperOS Watch
-        try {
-            Vibrator vib = v.getContext().getSystemService(Vibrator.class);
-            if (vib != null && vib.hasVibrator()) {
-                int effect = boundary ? VibrationEffect.EFFECT_HEAVY_CLICK : VibrationEffect.EFFECT_TICK;
-                vib.vibrate(VibrationEffect.createPredefined(effect));
-            }
-        } catch (RuntimeException ignored) {}
+    static void crownHaptic(View v, boolean boundary) {
+        if (WatchStore.crownHapticEnabled(v.getContext())) tickHaptic(v, boundary);
     }
 
     static void toggleHaptic(View v, boolean on) {
@@ -75,14 +161,7 @@ final class WatchChrome {
         int code = Build.VERSION.SDK_INT >= 34
             ? (on ? HapticFeedbackConstants.TOGGLE_ON : HapticFeedbackConstants.TOGGLE_OFF)
             : HapticFeedbackConstants.CONTEXT_CLICK;
-        v.performHapticFeedback(code, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
-        try {
-            Vibrator vib = v.getContext().getSystemService(Vibrator.class);
-            if (vib != null && vib.hasVibrator()) {
-                vib.vibrate(VibrationEffect.createPredefined(
-                    on ? VibrationEffect.EFFECT_CLICK : VibrationEffect.EFFECT_TICK));
-            }
-        } catch (RuntimeException ignored) {}
+        v.performHapticFeedback(code);
     }
 
     static void enableRotaryScroll(ScrollView scroll, CurvedScrollbarView bar) {
@@ -116,8 +195,9 @@ final class WatchChrome {
         int max = scrollMax(scroll);
         scroll.scrollBy(0, delta);
         int after = scroll.getScrollY();
-        boolean atEdge = (delta < 0 && before <= 0) || (delta > 0 && before >= max - 2 && after >= max - 2);
-        tickHaptic(scroll, atEdge);
+        boolean atEdge = after == 0 || after == max;
+        if (event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER) && after != before)
+            crownHaptic(scroll, atEdge);
         if (bar != null) bar.syncWith(scroll);
         return true;
     }
@@ -149,7 +229,12 @@ final class WatchChrome {
             thumb.setStyle(Paint.Style.STROKE);
             thumb.setStrokeCap(Paint.Cap.ROUND);
             thumb.setStrokeWidth(5.5f * scale);
-            thumb.setColor(MINT);
+            thumb.setColor(WatchStore.appPalette(ctx).accent);
+        }
+
+        void setAccent(int color) {
+            thumb.setColor(color);
+            invalidate();
         }
 
         void syncWith(ScrollView scroll) {
@@ -185,6 +270,7 @@ final class WatchChrome {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
         private final float scale;
+        private final WatchPalette palette;
         private boolean checked;
         private float progress; // 0..1
         private boolean pressed;
@@ -194,6 +280,7 @@ final class WatchChrome {
         SpringSwitchView(Context ctx, float scale, boolean initial) {
             super(ctx);
             this.scale = scale;
+            palette = WatchStore.appPalette(ctx);
             this.checked = initial;
             this.progress = initial ? 1f : 0f;
             setClickable(true);
@@ -241,14 +328,14 @@ final class WatchChrome {
             float w = getWidth(), h = getHeight(), r = h / 2f;
             float p = Math.max(0f, Math.min(1f, progress));
             rect.set(1, 1, w - 1, h - 1);
-            int bg = blendColor(0x28ffffff, 0xff5fdcb6, p);
+            int bg = blendColor(0x28ffffff, palette.strong, p);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(bg);
             c.drawRoundRect(rect, r, r, paint);
 
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(1.5f * scale);
-            paint.setColor(blendColor(0x30ffffff, 0xaa9bf7da, p));
+            paint.setColor(blendColor(0x30ffffff, palette.tint(0xaa), p));
             c.drawRoundRect(rect, r, r, paint);
 
             // Squishy thumb
@@ -359,11 +446,13 @@ final class WatchChrome {
     static final class TickGaugeView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float scale;
+        private final int accent;
         private int value = 100;
 
         TickGaugeView(Context ctx, float scale, int initialValue) {
             super(ctx);
             this.scale = scale;
+            accent = WatchStore.appPalette(ctx).accent;
             this.value = initialValue;
             paint.setStrokeCap(Paint.Cap.ROUND);
         }
@@ -382,7 +471,7 @@ final class WatchChrome {
             for (int i = 0; i < count; i++) {
                 float x = 4f * scale + i * step;
                 float barH = (i == activeIdx) ? h : ((i % 5 == 0) ? h * 0.78f : h * 0.45f);
-                paint.setColor(i <= activeIdx ? MINT : 0x30ffffff);
+                paint.setColor(i <= activeIdx ? accent : 0x30ffffff);
                 c.drawLine(x, h - barH, x, h, paint);
             }
         }

@@ -26,11 +26,14 @@ public final class StyleActivity extends Activity {
     private static final Handler SHARED = new Handler(Looper.getMainLooper());
     private static PowerManager.WakeLock testWakeLock;
 
+    private WatchPalette palette;
     private AmbientBackdropView backdrop;
     private ScrollView scroll;
     private WatchChrome.CurvedScrollbarView scrollbar;
     private LinearLayout swatchRow;
     private LinearLayout fontContainer;
+    private LinearLayout hapticCard;
+    private WatchChrome.GlassButton previewBtn, screenOffBtn, backBtn;
     private TextView themeNameView;
     private TextView hapticValueView;
     private TextView testHintView;
@@ -46,53 +49,50 @@ public final class StyleActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        palette = WatchStore.appPalette(this);
         Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
         scale = Math.min(bounds.width(), bounds.height()) / 480f;
 
         FrameLayout root = new FrameLayout(this);
         backdrop = new AmbientBackdropView(this);
-        backdrop.configure(activeBackdropTheme(), false, 68);
+        backdrop.configure(palette.id, false, 68);
         root.addView(backdrop, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(false);
+        scroll = new WatchChrome.RoundList(this, scale);
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(px(58), px(78), px(58), px(92));
 
         TextView title = new TextView(this);
-        title.setText("样式与字体");
+        title.setText("主题与字体");
         title.setTextColor(Color.WHITE);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * scale);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        content.addView(title);
+        content.addView(title, -2, -2);
         content.addView(spacer(10));
 
         themeNameView = new TextView(this);
-        themeNameView.setTextColor(WatchChrome.MINT);
+        themeNameView.setTextColor(palette.accent);
         themeNameView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18 * scale);
-        content.addView(themeNameView);
+        content.addView(themeNameView, -2, -2);
         content.addView(spacer(12));
 
         swatchRow = new LinearLayout(this);
         swatchRow.setOrientation(LinearLayout.HORIZONTAL);
         swatchRow.setGravity(Gravity.CENTER);
-        content.addView(swatchRow);
+        content.addView(swatchRow, -2, -2);
         content.addView(spacer(18));
 
-        fontContainer = new LinearLayout(this);
-        fontContainer.setOrientation(LinearLayout.VERTICAL);
+        fontContainer = new WatchChrome.RowGroup(this);
         fontContainer.setLayoutParams(new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         content.addView(fontContainer);
         content.addView(spacer(10));
 
         // Haptic rhythm row
-        LinearLayout hapticCard = cardBox(0x22ffffff);
+        hapticCard = cardBox(0x22ffffff);
         hapticCard.setClickable(true);
         hapticCard.setOnClickListener(v -> {
             String cur = WatchStore.hapticStyle(this);
@@ -110,22 +110,22 @@ public final class StyleActivity extends Activity {
         ht.setTypeface(Typeface.DEFAULT_BOLD);
         hapticCard.addView(ht);
         hapticValueView = new TextView(this);
-        hapticValueView.setTextColor(WatchChrome.MINT);
+        hapticValueView.setTextColor(palette.accent);
         hapticValueView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * scale);
         hapticCard.addView(hapticValueView);
         content.addView(hapticCard);
         content.addView(spacer(14));
 
-        WatchChrome.GlassButton previewBtn = new WatchChrome.GlassButton(
-            this, scale, "立即预览当前活体卡片", 0xff8df4d4, 0xff54d8b1, 0x66ffffff, 0xff051513, 20);
+        previewBtn = new WatchChrome.GlassButton(
+            this, scale, "立即预览当前主题", palette.light, palette.strong, 0x66ffffff, palette.surface, 20);
         previewBtn.setLayoutParams(new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, px(50)));
         previewBtn.setOnClickListener(v -> launchImmediatePreview());
         content.addView(previewBtn);
         content.addView(spacer(10));
 
-        WatchChrome.GlassButton screenOffBtn = new WatchChrome.GlassButton(
-            this, scale, "15 秒息屏弹卡体验", 0x28ffffff, 0x10ffffff, 0x5578edc8, WatchChrome.MINT, 19);
+        screenOffBtn = new WatchChrome.GlassButton(
+            this, scale, "15 秒息屏弹卡体验", 0x28ffffff, 0x10ffffff, palette.tint(0x55), palette.accent, 19);
         screenOffBtn.setLayoutParams(new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, px(48)));
         screenOffBtn.setOnClickListener(v -> schedule15sDemo());
@@ -142,17 +142,14 @@ public final class StyleActivity extends Activity {
         content.addView(testHintView, hp);
 
         content.addView(spacer(12));
-        WatchChrome.GlassButton backBtn = new WatchChrome.GlassButton(
-            this, scale, "返回设置", 0x20ffffff, 0x0affffff, 0x33ffffff, 0xffe4f5f1, 19);
+        backBtn = new WatchChrome.GlassButton(
+            this, scale, "返回设置", 0x20ffffff, 0x0affffff, 0x33ffffff, palette.body, 19);
         backBtn.setLayoutParams(new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, px(48)));
         backBtn.setOnClickListener(v -> finish());
         content.addView(backBtn);
 
-        scroll.addView(content, new ScrollView.LayoutParams(
-            ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        root.addView(scroll, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        WatchChrome.attachRoundList(root, scroll, content, scale);
 
         scrollbar = new WatchChrome.CurvedScrollbarView(this, scale);
         root.addView(scrollbar, new FrameLayout.LayoutParams(
@@ -168,15 +165,18 @@ public final class StyleActivity extends Activity {
         refreshUi();
     }
 
-    private String activeBackdropTheme() {
-        String pref = WatchStore.preferredTheme(this);
-        return WatchStore.THEME_AUTO.equals(pref) ? WatchStore.THEME_DEEP_SEA : pref;
-    }
-
     private void refreshUi() {
         String selectedTheme = WatchStore.preferredTheme(this);
-        themeNameView.setText("皮肤：" + WatchStore.themeName(selectedTheme));
-        backdrop.configure(activeBackdropTheme(), false, 68);
+        palette = WatchStore.appPalette(this);
+        themeNameView.setText("全局主题 · " + WatchStore.themeName(selectedTheme));
+        themeNameView.setTextColor(palette.accent);
+        hapticValueView.setTextColor(palette.accent);
+        ((GradientDrawable) hapticCard.getBackground()).setColor(palette.panel());
+        previewBtn.setColors(palette.light, palette.strong, 0x66ffffff, palette.surface);
+        screenOffBtn.setColors(0x28ffffff, 0x10ffffff, palette.tint(0x55), palette.accent);
+        backBtn.setTextColor(palette.body);
+        scrollbar.setAccent(palette.accent);
+        backdrop.configure(palette.id, false, 68);
 
         swatchRow.removeAllViews();
         for (int i = 0; i < themeIds.length; i++) {
@@ -186,6 +186,8 @@ public final class StyleActivity extends Activity {
             dot.setGravity(Gravity.CENTER);
             dot.setText(WatchStore.THEME_AUTO.equals(tid) ? "自" : "");
             dot.setTextColor(Color.WHITE);
+            dot.setContentDescription(WatchStore.themeName(tid));
+            dot.setSelected(sel);
             dot.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * scale);
             dot.setTypeface(Typeface.DEFAULT_BOLD);
             GradientDrawable circle = new GradientDrawable();
@@ -220,7 +222,7 @@ public final class StyleActivity extends Activity {
 
     private void addFontOption(String id, String name, String sample, Typeface tf, String current) {
         boolean sel = id.equals(current);
-        LinearLayout box = cardBox(sel ? 0xaa78edc8 : 0x1effffff);
+        LinearLayout box = cardBox(sel ? palette.tint(0xaa) : 0x1effffff);
         box.setClickable(true);
         box.setOnClickListener(v -> {
             WatchStore.setFontStyle(this, id);
@@ -232,7 +234,7 @@ public final class StyleActivity extends Activity {
         });
         TextView t = new TextView(this);
         t.setText(name);
-        t.setTextColor(sel ? WatchChrome.MINT : Color.WHITE);
+        t.setTextColor(sel ? palette.accent : Color.WHITE);
         t.setTypeface(tf);
         t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 20 * scale);
         t.setGravity(Gravity.CENTER);
@@ -240,7 +242,7 @@ public final class StyleActivity extends Activity {
 
         TextView s = new TextView(this);
         s.setText(sample);
-        s.setTextColor(WatchChrome.SUB);
+        s.setTextColor(palette.muted);
         s.setTypeface(tf);
         s.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * scale);
         s.setGravity(Gravity.CENTER);
@@ -251,15 +253,12 @@ public final class StyleActivity extends Activity {
     }
 
     private void launchImmediatePreview() {
-        String theme = activeBackdropTheme();
-        WatchStore.Quote q = WatchStore.pickQuoteForTheme(this, theme);
-        CardNotifier.showCard(this, theme, "样式预览 · " + WatchStore.themeName(theme),
-            q.id, q.text, q.author, 102, false, false);
+        String theme = palette.id;
+        CardNotifier.preview(this, theme, false, false);
     }
 
     private void schedule15sDemo() {
-        final String theme = activeBackdropTheme();
-        final WatchStore.Quote q = WatchStore.pickQuoteForTheme(this, theme);
+        final String theme = palette.id;
         final android.content.Context app = getApplicationContext();
         PowerManager pm = app.getSystemService(PowerManager.class);
         if (pm != null) {
@@ -272,8 +271,7 @@ public final class StyleActivity extends Activity {
         testHintView.setText("15 秒倒计时中，请盖屏息屏");
         testHintView.setVisibility(View.VISIBLE);
         SHARED.postDelayed(() -> {
-            CardNotifier.showCard(app, theme, "108 bpm · 息屏效果体验", q.id, q.text, q.author, 108,
-                WatchStore.THEME_DEEP_SEA.equals(theme), true);
+            CardNotifier.preview(app, theme, WatchStore.THEME_DEEP_SEA.equals(theme), true);
             SHARED.postDelayed(() -> {
                 if (testWakeLock != null && testWakeLock.isHeld()) {
                     try { testWakeLock.release(); } catch (RuntimeException ignored) {}
@@ -295,7 +293,7 @@ public final class StyleActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(22 * scale);
-        bg.setColor(0xc8102424);
+        bg.setColor(palette.panel());
         bg.setStroke(px(1), strokeColor);
         box.setBackground(bg);
         int pad = px(14);

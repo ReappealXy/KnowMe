@@ -21,7 +21,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * KnowMe Watch v1.0.1 Ultra-Clean Home Screen (480x480 circular safe zone).
+ * KnowMe Watch home screen (480x480 circular safe zone).
  * Shows ONLY the living heart ring, guardian state, live BPM, toggle button, and a single Settings entry.
  */
 public final class MainActivity extends Activity {
@@ -33,7 +33,9 @@ public final class MainActivity extends Activity {
     private TextView bpmValue;
     private TextView metaLine;
     private TextView summaryLine;
-    private WatchChrome.GlassButton guardBtn;
+    private WatchChrome.GlassButton guardBtn, settingsBtn;
+    private TextView unit;
+    private WatchPalette palette;
     private float scale;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -43,17 +45,16 @@ public final class MainActivity extends Activity {
 
         FrameLayout root = new FrameLayout(this);
         backdrop = new AmbientBackdropView(this);
-        backdrop.configure(WatchStore.THEME_DEEP_SEA, true, Math.max(66, WatchStore.lastBpm(this)));
+        palette = WatchStore.appPalette(this);
         root.addView(backdrop, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         LinearLayout stack = new LinearLayout(this);
         stack.setOrientation(LinearLayout.VERTICAL);
         stack.setGravity(Gravity.CENTER);
-        stack.setPadding(px(64), px(62), px(64), px(58));
 
         statusLabel = new TextView(this);
-        statusLabel.setTextColor(WatchChrome.MINT);
+        statusLabel.setTextColor(palette.accent);
         statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_PX, 19 * scale);
         statusLabel.setGravity(Gravity.CENTER);
         stack.addView(statusLabel);
@@ -73,15 +74,15 @@ public final class MainActivity extends Activity {
         bpmValue.setIncludeFontPadding(false);
         bpmRow.addView(bpmValue);
 
-        TextView unit = new TextView(this);
+        unit = new TextView(this);
         unit.setText(" bpm");
-        unit.setTextColor(WatchChrome.SUB);
+        unit.setTextColor(palette.muted);
         unit.setTextSize(TypedValue.COMPLEX_UNIT_PX, 19 * scale);
         unit.setPadding(0, 0, 0, px(12));
         bpmRow.addView(unit);
 
         metaLine = new TextView(this);
-        metaLine.setTextColor(0xffcde8e2);
+        metaLine.setTextColor(palette.body);
         metaLine.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18 * scale);
         metaLine.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
@@ -90,7 +91,7 @@ public final class MainActivity extends Activity {
         stack.addView(metaLine, mlp);
 
         summaryLine = new TextView(this);
-        summaryLine.setTextColor(WatchChrome.SUB);
+        summaryLine.setTextColor(palette.muted);
         summaryLine.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * scale);
         summaryLine.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -105,7 +106,7 @@ public final class MainActivity extends Activity {
         btnRow.setGravity(Gravity.CENTER);
 
         guardBtn = new WatchChrome.GlassButton(
-            this, scale, "开启守护", 0xff8df4d4, 0xff54d8b1, 0x66ffffff, 0xff051513, 20);
+            this, scale, "开启守护", palette.light, palette.strong, 0x66ffffff, palette.surface, 20);
         guardBtn.setLayoutParams(new LinearLayout.LayoutParams(px(142), px(48)));
         guardBtn.setOnClickListener(v -> toggleGuardian());
         btnRow.addView(guardBtn);
@@ -114,22 +115,22 @@ public final class MainActivity extends Activity {
         gap.setLayoutParams(new LinearLayout.LayoutParams(px(12), 1));
         btnRow.addView(gap);
 
-        WatchChrome.GlassButton settingsBtn = new WatchChrome.GlassButton(
-            this, scale, "设置", 0x20ffffff, 0x0affffff, 0x38ffffff, 0xffe4f5f1, 20);
+        settingsBtn = new WatchChrome.GlassButton(
+            this, scale, "设置", palette.tint(0x28), palette.tint(0x10), palette.tint(0x55), palette.body, 20);
         settingsBtn.setLayoutParams(new LinearLayout.LayoutParams(px(108), px(48)));
         settingsBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         btnRow.addView(settingsBtn);
 
         stack.addView(btnRow);
 
-        root.addView(stack, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(stack, WatchChrome.centeredPanel(scale, 300));
 
         setContentView(root);
         root.post(() -> {
             WindowInsetsController bars = root.getWindowInsetsController();
             if (bars != null) bars.hide(WindowInsets.Type.systemBars());
         });
+        backdrop.configure(palette.id, true, WatchStore.lastBpm(this));
         handlePreviewIntent(getIntent());
     }
 
@@ -145,15 +146,13 @@ public final class MainActivity extends Activity {
         if (demoTheme == null || demoTheme.isEmpty()) return;
         intent.removeExtra("demo_theme");
         boolean dual = intent.getBooleanExtra("demo_dual", WatchStore.THEME_DEEP_SEA.equals(demoTheme));
-        WatchStore.Quote q = WatchStore.pickQuoteForTheme(this, demoTheme);
-        String kicker = dual ? "108 bpm · 你坐着没动，心跳却快了" : "知我 · " + WatchStore.themeName(demoTheme);
-        CardNotifier.showCard(this, demoTheme, kicker, q.id, q.text, q.author, dual ? 108 : 72, dual, true);
+        CardNotifier.preview(this, demoTheme, dual, false);
     }
 
     private void toggleGuardian() {
-        if (GuardianService.alive || WatchStore.isGuardianEnabled(this)) {
+        if (GuardianService.alive) {
             GuardianService.stopGuardian(this);
-            backdrop.burst(0.5f, 0.62f, 0xff9bbdb6, 16);
+            backdrop.burst(0.5f, 0.62f, palette.muted, 16);
             refreshUi();
             return;
         }
@@ -171,42 +170,60 @@ public final class MainActivity extends Activity {
             requestPermissions(perms, REQ_GUARD_PERMS);
             return;
         }
-        GuardianService.startGuardian(this);
-        backdrop.burst(0.5f, 0.62f, WatchChrome.MINT, 26);
-        refreshUi();
+        startIfAllowed();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
         super.onRequestPermissionsResult(code, names, grants);
-        if (code == REQ_GUARD_PERMS) {
-            if (checkSelfPermission(Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED) {
-                GuardianService.startGuardian(this);
-                backdrop.burst(0.5f, 0.62f, WatchChrome.MINT, 26);
-            } else {
-                metaLine.setText("需授权身体传感器");
-            }
-            refreshUi();
+        if (code == REQ_GUARD_PERMS) startIfAllowed();
+    }
+
+    private boolean bodyAllowed() {
+        return checkSelfPermission(Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void startIfAllowed() {
+        if (bodyAllowed() && CardNotifier.canPost(this)) {
+            GuardianService.startGuardian(this);
+            backdrop.burst(0.5f, 0.62f, palette.accent, 26);
         }
+        refreshUi();
     }
 
     private void refreshUi() {
+        WatchPalette selected = WatchStore.appPalette(this);
+        if (selected != palette) {
+            palette = selected;
+            unit.setTextColor(palette.muted);
+            metaLine.setTextColor(palette.body);
+            summaryLine.setTextColor(palette.muted);
+            settingsBtn.setColors(palette.tint(0x28), palette.tint(0x10), palette.tint(0x55), palette.body);
+        }
+        boolean body = bodyAllowed();
+        boolean notify = CardNotifier.canPost(this);
+        if (GuardianService.alive && (!body || !notify)) GuardianService.stopGuardian(this);
         boolean running = GuardianService.alive && WatchStore.isGuardianEnabled(this);
         int bpm = WatchStore.lastBpm(this);
         statusLabel.setText(running ? "● 知我 · 守护中" : "○ 知我 · 未开启");
-        statusLabel.setTextColor(running ? WatchChrome.MINT : WatchChrome.SUB);
+        statusLabel.setTextColor(running ? palette.accent : palette.muted);
         bpmValue.setText(bpm > 0 ? String.valueOf(bpm) : "--");
-        metaLine.setText(running ? WatchStore.lastMotionLabel(this) : "点左侧开启心率守护");
-        summaryLine.setText("阈值 > " + WatchStore.hrThreshold(this)
+        String message = "点左侧开启心率守护";
+        if (!body) message = "需授权身体传感器";
+        else if (!notify) message = "请开启知我卡片通知";
+        else if (running) message = WatchStore.isQuiet(this)
+            ? "今晚静默至 04:00" : WatchStore.lastMotionLabel(this);
+        metaLine.setText(message);
+        summaryLine.setText("阈值 ≥ " + WatchStore.hrThreshold(this)
             + " · 停留 " + (WatchStore.cardTimeoutSeconds(this) <= 0 ? "手动" : WatchStore.cardTimeoutSeconds(this) + "s")
             + " · 今日 " + WatchStore.todayPushCount(this) + " 次");
         if (running) {
             guardBtn.setText("暂停守护");
-            guardBtn.setColors(0x28ffffff, 0x10ffffff, 0x5578edc8, WatchChrome.MINT);
+            guardBtn.setColors(palette.tint(0x28), palette.tint(0x10), palette.tint(0x55), palette.accent);
         } else {
             guardBtn.setText("开启守护");
-            guardBtn.setColors(0xff8df4d4, 0xff54d8b1, 0x66ffffff, 0xff051513);
+            guardBtn.setColors(palette.light, palette.strong, 0x66ffffff, palette.surface);
         }
-        backdrop.configure(WatchStore.THEME_DEEP_SEA, true, bpm > 0 ? bpm : 70);
+        backdrop.configure(palette.id, true, bpm > 0 ? bpm : 70);
     }
 
     private final Runnable uiTicker = new Runnable() {
@@ -220,7 +237,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         backdrop.startMotion();
         handler.removeCallbacks(uiTicker);
-        handler.post(uiTicker);
+        uiTicker.run();
     }
 
     @Override protected void onPause() {

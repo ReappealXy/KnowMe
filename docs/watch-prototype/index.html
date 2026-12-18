@@ -3,14 +3,13 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>KnowMe Watch · 480×480 动效交互原型实验室</title>
+<title>KnowMe Watch v1.0.1 · 480×480 动效交互原型</title>
 <style>
   :root {
     --bg: #070a0d;
     --panel: rgba(16, 22, 26, 0.78);
     --panel-border: rgba(255, 255, 255, 0.08);
     --mint: #78edc8;
-    --mint-soft: rgba(120, 237, 200, 0.16);
     --moon: #9fb7ff;
     --amber: #ffb673;
     --gold: #e6c98a;
@@ -56,13 +55,11 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 20px;
+    gap: 18px;
     position: relative;
   }
 
-  .stage-header {
-    text-align: center;
-  }
+  .stage-header { text-align: center; }
   .stage-header h1 {
     margin: 0; font-size: 20px; font-weight: 600; letter-spacing: 0.04em;
     display: inline-flex; align-items: center; gap: 10px;
@@ -72,9 +69,7 @@
     background: rgba(120, 237, 200, 0.14); color: var(--mint);
     border: 1px solid rgba(120, 237, 200, 0.3);
   }
-  .stage-header p {
-    margin: 6px 0 0; font-size: 13px; color: var(--muted);
-  }
+  .stage-header p { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 
   /* Quick Screen Switcher */
   .nav-pills {
@@ -103,7 +98,7 @@
     transition: transform 0.48s var(--spring), width 0.42s var(--smooth);
   }
 
-  /* Watch Hardware Shell (Xiaomi Watch 6, left rotary crown, exact 480x480 screen) */
+  /* Watch Hardware Shell */
   .watch-rig {
     position: relative;
     width: 556px;
@@ -113,9 +108,7 @@
     justify-content: center;
     transition: transform 0.18s var(--spring);
   }
-  .watch-rig.vibrating {
-    animation: watchVibrate 0.42s ease-in-out;
-  }
+  .watch-rig.vibrating { animation: watchVibrate 0.42s ease-in-out; }
   @keyframes watchVibrate {
     0%   { transform: translate(0, 0) rotate(0deg); }
     15%  { transform: translate(-3px, 1px) rotate(-0.4deg); }
@@ -126,62 +119,33 @@
     100% { transform: translate(0, 0) rotate(0deg); }
   }
 
-  /* Sync pulse wave arriving from companion panel */
   .sync-wave {
-    position: absolute;
-    inset: 20px;
-    border-radius: 50%;
-    border: 2px solid var(--mint);
-    opacity: 0;
-    pointer-events: none;
+    position: absolute; inset: 20px; border-radius: 50%;
+    border: 2px solid var(--mint); opacity: 0; pointer-events: none;
   }
-  .sync-wave.pulse {
-    animation: syncWaveAnim 0.9s var(--smooth) forwards;
-  }
+  .sync-wave.pulse { animation: syncWaveAnim 0.9s var(--smooth) forwards; }
   @keyframes syncWaveAnim {
     0%   { transform: scale(1.18); opacity: 0; }
     30%  { opacity: 0.75; }
     100% { transform: scale(0.92); opacity: 0; }
   }
 
-  /* Top & bottom watch straps */
   .strap-top, .strap-bottom {
-    position: absolute;
-    width: 196px;
-    height: 68px;
-    left: 50%;
-    transform: translateX(-50%);
+    position: absolute; width: 196px; height: 68px; left: 50%; transform: translateX(-50%);
     background: linear-gradient(90deg, #101418, #1d2329 50%, #101418);
-    border: 1px solid rgba(255,255,255,0.05);
-    z-index: 0;
+    border: 1px solid rgba(255,255,255,0.05); z-index: 0;
   }
   .strap-top { top: -22px; border-radius: 18px 18px 0 0; }
   .strap-bottom { bottom: -22px; border-radius: 0 0 18px 18px; }
 
-  /* Left Rotating Crown (interactive!) */
+  /* Left Rotating Crown */
   .crown-assembly {
-    position: absolute;
-    left: 6px;
-    top: 218px;
-    width: 30px;
-    height: 76px;
-    z-index: 2;
-    cursor: ns-resize;
-    display: flex;
-    align-items: center;
+    position: absolute; left: 6px; top: 218px; width: 30px; height: 76px;
+    z-index: 2; cursor: ns-resize; display: flex; align-items: center;
   }
   .crown-knurl {
-    width: 22px;
-    height: 68px;
-    border-radius: 7px 3px 3px 7px;
-    background:
-      repeating-linear-gradient(
-        180deg,
-        #3a424b 0px,
-        #3a424b 3px,
-        #161b20 3px,
-        #161b20 6px
-      );
+    width: 22px; height: 68px; border-radius: 7px 3px 3px 7px;
+    background: repeating-linear-gradient(180deg, #3a424b 0px, #3a424b 3px, #161b20 3px, #161b20 6px);
     box-shadow: -4px 4px 14px rgba(0,0,0,0.7), inset 1px 0 2px rgba(255,255,255,0.25);
     border: 1px solid rgba(255,255,255,0.12);
     background-position-y: 0px;
@@ -190,124 +154,94 @@
   .crown-assembly:hover .crown-knurl {
     box-shadow: -4px 4px 18px rgba(120, 237, 200, 0.25), inset 1px 0 2px rgba(120, 237, 200, 0.45);
   }
-  .crown-assembly:active .crown-knurl {
-    transform: translateX(3px);
-  }
+  .crown-assembly:active .crown-knurl { transform: translateX(3px); }
   .crown-hint {
-    position: absolute;
-    left: -102px;
-    top: 50%;
-    transform: translateY(-50%);
-    font-size: 11px;
-    color: var(--muted);
-    white-space: nowrap;
-    text-align: right;
-    opacity: 0.78;
-    pointer-events: none;
+    position: absolute; left: -102px; top: 50%; transform: translateY(-50%);
+    font-size: 11px; color: var(--muted); white-space: nowrap; text-align: right;
+    opacity: 0.78; pointer-events: none;
   }
   .crown-hint span { color: var(--mint); display: block; font-size: 10px; }
 
-  /* Lower left side button */
   .side-btn {
-    position: absolute;
-    left: 22px;
-    top: 326px;
-    width: 14px;
-    height: 44px;
-    border-radius: 5px 2px 2px 5px;
-    background: linear-gradient(180deg, #323942, #181d22);
-    border: 1px solid rgba(255,255,255,0.08);
-    cursor: pointer;
-    z-index: 2;
+    position: absolute; left: 22px; top: 326px; width: 14px; height: 44px;
+    border-radius: 5px 2px 2px 5px; background: linear-gradient(180deg, #323942, #181d22);
+    border: 1px solid rgba(255,255,255,0.08); cursor: pointer; z-index: 2;
     transition: transform 0.15s ease;
   }
   .side-btn:active { transform: translateX(3px); }
 
-  /* Metallic bezel */
   .watch-bezel {
-    position: relative;
-    z-index: 3;
-    width: 516px;
-    height: 516px;
-    border-radius: 50%;
+    position: relative; z-index: 3; width: 516px; height: 516px; border-radius: 50%;
     padding: 18px;
-    background:
-      linear-gradient(145deg, #3b444d 0%, #171c22 38%, #0d1014 68%, #2e3640 100%);
+    background: linear-gradient(145deg, #3b444d 0%, #171c22 38%, #0d1014 68%, #2e3640 100%);
     box-shadow:
       0 32px 72px rgba(0, 0, 0, 0.85),
       0 0 0 1px rgba(255, 255, 255, 0.12),
       inset 0 2px 6px rgba(255, 255, 255, 0.18),
       inset 0 -4px 12px rgba(0, 0, 0, 0.85);
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display: flex; align-items: center; justify-content: center;
   }
 
   /* Exact 480x480 Circular AMOLED Display */
   .watch-screen {
-    position: relative;
-    width: 480px;
-    height: 480px;
-    border-radius: 50%;
-    overflow: hidden;
-    background: #040c0c;
+    position: relative; width: 480px; height: 480px; border-radius: 50%;
+    overflow: hidden; background: #040c0c;
     box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
     isolation: isolate;
   }
-  /* Subtle glass curved sheen */
   .watch-screen::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
+    content: ""; position: absolute; inset: 0; border-radius: 50%;
     background: radial-gradient(circle at 30% 18%, rgba(255,255,255,0.06), transparent 46%);
-    pointer-events: none;
-    z-index: 60;
+    pointer-events: none; z-index: 60;
   }
 
-  /* Full-screen ambient FX canvas inside the watch */
   #watchFxCanvas {
-    position: absolute;
-    inset: 0;
-    width: 480px;
-    height: 480px;
-    z-index: 1;
-    pointer-events: none;
+    position: absolute; inset: 0; width: 480px; height: 480px;
+    z-index: 1; pointer-events: none;
   }
 
-  /* Curved left scrollbar indicator for rotary scrolling */
+  /* Curved left scrollbar indicator */
   .curved-scroll-track {
-    position: absolute;
-    inset: 10px;
-    z-index: 45;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 0.35s ease;
+    position: absolute; inset: 10px; z-index: 45; pointer-events: none;
+    opacity: 0; transition: opacity 0.35s ease;
   }
   .curved-scroll-track.visible { opacity: 1; }
 
+  /* Top Status Bar Missed Notification Pill (when card auto-dismisses after timeout!) */
+  .status-pill {
+    position: absolute;
+    top: 26px; left: 50%; transform: translateX(-50%) translateY(-18px);
+    z-index: 48;
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 13px; border-radius: 999px;
+    background: rgba(15, 36, 36, 0.92);
+    border: 1px solid rgba(120, 237, 200, 0.48);
+    color: var(--mint);
+    font-size: 12px; font-weight: 600;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.55), 0 0 16px rgba(120, 237, 200, 0.2);
+    cursor: pointer;
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.35s ease, transform 0.45s var(--spring);
+  }
+  .status-pill.show {
+    opacity: 1; pointer-events: auto;
+    transform: translateX(-50%) translateY(0);
+  }
+  .status-pill .sp-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--mint); box-shadow: 0 0 10px var(--mint);
+  }
+
   /* Screen-off OLED sleep curtain */
   .sleep-curtain {
-    position: absolute;
-    inset: 0;
-    z-index: 55;
-    background: #000000;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.45s var(--smooth);
+    position: absolute; inset: 0; z-index: 55; background: #000000;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    opacity: 0; pointer-events: none; transition: opacity 0.45s var(--smooth);
   }
-  .sleep-curtain.asleep {
-    opacity: 1;
-    pointer-events: auto;
-  }
+  .sleep-curtain.asleep { opacity: 1; pointer-events: auto; }
   .aod-clock {
     font-size: 62px; font-weight: 200; letter-spacing: 0.04em;
-    color: rgba(255,255,255,0.22);
-    font-variant-numeric: tabular-nums;
+    color: rgba(255,255,255,0.22); font-variant-numeric: tabular-nums;
   }
   .aod-sub {
     margin-top: 8px; font-size: 13px; color: rgba(120,237,200,0.35);
@@ -316,174 +250,129 @@
 
   /* Individual watch views */
   .w-view {
-    position: absolute;
-    inset: 0;
-    z-index: 10;
-    opacity: 0;
-    transform: scale(0.92);
-    filter: blur(8px);
+    position: absolute; inset: 0; z-index: 10;
+    opacity: 0; transform: scale(0.92); filter: blur(8px);
     pointer-events: none;
     transition: opacity 0.42s var(--smooth), transform 0.52s var(--spring), filter 0.42s var(--smooth);
   }
   .w-view.active {
-    opacity: 1;
-    transform: scale(1);
-    filter: blur(0px);
-    pointer-events: auto;
+    opacity: 1; transform: scale(1); filter: blur(0px); pointer-events: auto;
   }
 
-  /* ==================== VIEW 1: HOME ==================== */
+  /* ==================== VIEW 1: ULTRA-CLEAN HOME (v1.0.1) ==================== */
   .home-view {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 46px 56px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 64px 64px 58px;
     text-align: center;
   }
   .home-status-dot {
     display: inline-flex; align-items: center; gap: 7px;
-    font-size: 15px; color: var(--mint); letter-spacing: 0.08em;
-    margin-bottom: 16px;
+    font-size: 16px; color: var(--mint); letter-spacing: 0.06em;
+    margin-bottom: 10px;
   }
   .pulse-dot {
     width: 8px; height: 8px; border-radius: 50%;
-    background: var(--mint);
-    box-shadow: 0 0 12px var(--mint);
+    background: var(--mint); box-shadow: 0 0 12px var(--mint);
     animation: dotPulse 1.8s ease-in-out infinite;
+  }
+  .pulse-dot.paused {
+    background: var(--muted); box-shadow: none; animation: none;
   }
   @keyframes dotPulse {
     0%, 100% { transform: scale(1); opacity: 1; }
     50%      { transform: scale(1.45); opacity: 0.55; }
   }
   .home-bpm-wrap {
-    display: flex; align-items: baseline; justify-content: center; gap: 6px;
-    line-height: 1;
+    display: flex; align-items: baseline; justify-content: center; gap: 6px; line-height: 1;
   }
   .home-bpm {
-    font-size: 76px; font-weight: 700; letter-spacing: -0.02em;
+    font-size: 74px; font-weight: 700; letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
     text-shadow: 0 0 28px rgba(120, 237, 200, 0.25);
   }
-  .home-bpm-unit {
-    font-size: 20px; color: var(--muted); font-weight: 500;
-  }
-  .home-meta {
-    margin-top: 10px; font-size: 15px; color: #bfe0d9;
-  }
-  .home-today {
-    margin-top: 6px; font-size: 13px; color: rgba(164, 198, 191, 0.72);
-  }
+  .home-bpm-unit { font-size: 19px; color: var(--muted); font-weight: 500; }
+  .home-meta { margin-top: 8px; font-size: 16px; color: #bfe0d9; }
+  .home-today { margin-top: 5px; font-size: 13px; color: rgba(164, 198, 191, 0.72); }
   .home-actions {
-    margin-top: 30px;
-    display: flex; gap: 14px;
+    margin-top: 24px;
+    display: flex; gap: 12px;
   }
 
-  /* DawnUI-inspired Fluid Glass Button */
+  /* Fluid Glass Button */
   .glass-btn {
-    position: relative;
-    overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    position: relative; overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.16);
     background: linear-gradient(160deg, rgba(255,255,255,0.11), rgba(255,255,255,0.03));
-    color: var(--text);
-    font-family: inherit;
-    font-size: 16px;
-    font-weight: 600;
-    padding: 12px 24px;
-    border-radius: 999px;
-    cursor: pointer;
+    color: var(--text); font-family: inherit; font-size: 16px; font-weight: 600;
+    padding: 12px 24px; border-radius: 999px; cursor: pointer;
     backdrop-filter: blur(12px);
     box-shadow: 0 8px 20px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.22);
     transition: transform 0.36s var(--spring), border-color 0.25s ease, box-shadow 0.25s ease;
   }
   .glass-btn:hover {
     border-color: rgba(120, 237, 200, 0.45);
-    box-shadow: 0 10px 24px rgba(0,0,0,0.45), 0 0 18px rgba(120, 237, 200, 0.16), inset 0 1px 0 rgba(255,255,255,0.3);
+    box-shadow: 0 10px 24px rgba(0,0,0,0.45), 0 0 18px rgba(120, 237, 200, 0.16);
   }
-  .glass-btn:active {
-    transform: scale(0.91);
-  }
+  .glass-btn:active { transform: scale(0.91); }
   .glass-btn.primary {
     background: linear-gradient(135deg, #8df4d4, #5edcb6);
-    color: #051513;
-    border-color: rgba(255,255,255,0.35);
+    color: #051513; border-color: rgba(255,255,255,0.35);
     box-shadow: 0 8px 24px rgba(120, 237, 200, 0.32), inset 0 1px 1px rgba(255,255,255,0.6);
   }
   .btn-ripple {
-    position: absolute;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.45);
-    transform: scale(0);
-    pointer-events: none;
-    animation: rippleOut 0.55s var(--smooth) forwards;
+    position: absolute; border-radius: 50%; background: rgba(255, 255, 255, 0.45);
+    transform: scale(0); pointer-events: none; animation: rippleOut 0.55s var(--smooth) forwards;
   }
-  @keyframes rippleOut {
-    to { transform: scale(4); opacity: 0; }
-  }
+  @keyframes rippleOut { to { transform: scale(4); opacity: 0; } }
 
-  /* ==================== VIEW 2: HEALING CARDS (4 DISTINCT THEMES) ==================== */
+  /* ==================== VIEW 2: HEALING CARD (v1.0.1 SAFE ZONE + AUTHOR + TIMEOUT) ==================== */
   .card-view {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 58px 54px 48px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 62px 62px 56px;
     text-align: center;
   }
   .card-kicker {
     display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 14px;
-    border-radius: 999px;
-    font-size: 13px; font-weight: 500; letter-spacing: 0.06em;
+    max-width: 300px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 5px 14px; border-radius: 999px;
+    font-size: 13px; font-weight: 500; letter-spacing: 0.04em;
     background: rgba(255,255,255,0.07);
     border: 1px solid rgba(255,255,255,0.12);
-    color: #d6f5ed;
-    margin-bottom: 24px;
-    opacity: 0;
-    transform: translateY(-8px);
-    transition: all 0.6s var(--smooth);
+    color: #d6f5ed; margin-bottom: 18px;
+    opacity: 0; transform: translateY(-8px);
+    transition: all 0.55s var(--smooth);
   }
-  .card-view.revealed .card-kicker {
-    opacity: 1; transform: translateY(0);
-  }
+  .card-view.revealed .card-kicker { opacity: 1; transform: translateY(0); }
 
   .card-quote-stage {
-    min-height: 158px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    min-height: 120px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
     width: 100%;
-    transition: transform 0.45s var(--spring), opacity 0.35s ease, filter 0.35s ease;
+    transition: transform 0.45s var(--spring), opacity 0.3s ease, filter 0.3s ease;
   }
   .card-quote-stage.swapping {
-    opacity: 0;
-    transform: scale(0.9) translateY(14px);
-    filter: blur(10px);
+    opacity: 0; transform: scale(0.9) translateY(12px); filter: blur(10px);
   }
-
   .quote-line {
     font-family: var(--active-card-font);
-    font-size: 31px;
-    line-height: 1.48;
-    font-weight: 600;
-    color: #ffffff;
-    letter-spacing: 0.03em;
-    opacity: 0;
-    filter: blur(10px);
-    transform: translateY(16px);
-    transition:
-      opacity 0.72s var(--smooth),
-      filter 0.72s var(--smooth),
-      transform 0.78s var(--spring);
+    font-size: 25px; line-height: 1.5; font-weight: 600;
+    color: #ffffff; letter-spacing: 0.03em;
+    opacity: 0; filter: blur(10px); transform: translateY(14px);
+    transition: opacity 0.65s var(--smooth), filter 0.65s var(--smooth), transform 0.72s var(--spring);
   }
-  .card-view.revealed .quote-line {
-    opacity: 1; filter: blur(0px); transform: translateY(0);
-  }
-  .card-view.revealed .quote-line:nth-child(2) { transition-delay: 0.16s; }
-  .card-view.revealed .quote-line:nth-child(3) { transition-delay: 0.32s; }
+  .card-view.revealed .quote-line { opacity: 1; filter: blur(0px); transform: translateY(0); }
+  .card-view.revealed .quote-line:nth-child(2) { transition-delay: 0.14s; }
+  .card-view.revealed .quote-line:nth-child(3) { transition-delay: 0.28s; }
 
-  /* Theme-specific typography & accents */
+  .card-author {
+    margin-top: 10px;
+    font-size: 13px; color: rgba(255,255,255,0.58);
+    letter-spacing: 0.08em;
+    opacity: 0; transition: opacity 0.5s ease 0.36s;
+  }
+  .card-view.revealed .card-author { opacity: 1; }
+
   .card-view[data-theme="deep-sea"] .card-kicker {
     color: #9bf5da; border-color: rgba(120, 237, 200, 0.28); background: rgba(120, 237, 200, 0.09);
   }
@@ -496,9 +385,7 @@
   .card-view[data-theme="sunset"] .quote-line {
     background: linear-gradient(110deg, #fff5eb 25%, #ffd09a 50%, #fff5eb 75%);
     background-size: 220% 100%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
     animation: warmShimmer 4.5s ease-in-out infinite;
   }
   @keyframes warmShimmer {
@@ -507,494 +394,310 @@
   }
   .card-view[data-theme="gold-editorial"] .card-kicker {
     color: #ebd39a; border-color: rgba(230, 201, 138, 0.35); background: rgba(230, 201, 138, 0.07);
-    letter-spacing: 0.16em;
+    letter-spacing: 0.12em;
   }
 
-  /* Gold editorial vertical lines */
   .editorial-line {
-    position: absolute;
-    left: 50%;
-    width: 1px;
+    position: absolute; left: 50%; width: 1px;
     background: linear-gradient(180deg, transparent, rgba(230, 201, 138, 0.85), transparent);
-    transform: translateX(-50%) scaleY(0);
-    opacity: 0;
-    transition: transform 0.9s var(--smooth), opacity 0.6s ease;
-    pointer-events: none;
+    transform: translateX(-50%) scaleY(0); opacity: 0;
+    transition: transform 0.9s var(--smooth), opacity 0.6s ease; pointer-events: none;
   }
-  .editorial-line.top { top: 24px; height: 34px; transform-origin: bottom; }
-  .editorial-line.bottom { bottom: 24px; height: 30px; transform-origin: top; }
+  .editorial-line.top { top: 24px; height: 32px; transform-origin: bottom; }
+  .editorial-line.bottom { bottom: 24px; height: 28px; transform-origin: top; }
   .card-view[data-theme="gold-editorial"].revealed .editorial-line {
     transform: translateX(-50%) scaleY(1); opacity: 1;
   }
 
   .card-cta-row {
-    margin-top: 26px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    opacity: 0;
-    transform: translateY(12px);
-    transition: all 0.65s var(--spring) 0.42s;
+    margin-top: 18px; display: flex; align-items: center; gap: 10px;
+    opacity: 0; transform: translateY(10px);
+    transition: all 0.6s var(--spring) 0.38s;
   }
-  .card-view.revealed .card-cta-row {
-    opacity: 1; transform: translateY(0);
-  }
+  .card-view.revealed .card-cta-row { opacity: 1; transform: translateY(0); }
+
   .card-main-btn {
-    padding: 12px 30px;
-    border-radius: 999px;
-    font-size: 17px;
-    font-weight: 700;
-    border: 1px solid transparent;
-    cursor: pointer;
-    position: relative;
-    overflow: hidden;
+    padding: 10px 22px; border-radius: 999px; font-size: 16px; font-weight: 700;
+    border: 1px solid transparent; cursor: pointer; position: relative; overflow: hidden;
     transition: transform 0.36s var(--spring), box-shadow 0.25s ease, background 0.25s ease;
   }
   .card-main-btn:active { transform: scale(0.9); }
 
-  .card-view[data-theme="deep-sea"] .card-main-btn {
-    background: linear-gradient(135deg, #8cf3d3, #5adcb5);
-    color: #041513;
+  .card-main-btn.happy-pill {
+    background: rgba(230, 201, 138, 0.14);
+    border-color: rgba(230, 201, 138, 0.62);
+    color: #f7e6bc;
+  }
+  .card-view[data-theme="deep-sea"] .card-main-btn:not(.happy-pill) {
+    background: linear-gradient(135deg, #8cf3d3, #5adcb5); color: #041513;
     box-shadow: 0 8px 24px rgba(120, 237, 200, 0.34);
   }
   .card-view[data-theme="midnight"] .card-main-btn {
-    background: rgba(140, 165, 245, 0.2);
-    border-color: rgba(175, 198, 255, 0.42);
-    color: #eef3ff;
-    backdrop-filter: blur(10px);
-    box-shadow: 0 8px 22px rgba(52, 74, 158, 0.38);
+    background: rgba(140, 165, 245, 0.2); border-color: rgba(175, 198, 255, 0.42);
+    color: #eef3ff; backdrop-filter: blur(10px);
   }
   .card-view[data-theme="sunset"] .card-main-btn {
-    background: linear-gradient(135deg, #d88346, #b9622d);
-    color: #fff6ee;
-    box-shadow: 0 8px 24px rgba(216, 131, 70, 0.38);
+    background: linear-gradient(135deg, #d88346, #b9622d); color: #fff6ee;
   }
   .card-view[data-theme="gold-editorial"] .card-main-btn {
-    background: rgba(230, 201, 138, 0.08);
-    border-color: rgba(230, 201, 138, 0.62);
+    background: rgba(230, 201, 138, 0.08); border-color: rgba(230, 201, 138, 0.62);
     color: #f3dfb0;
   }
 
   .card-icon-btn {
-    width: 44px; height: 44px; border-radius: 50%;
-    border: 1px solid rgba(255,255,255,0.16);
-    background: rgba(255,255,255,0.06);
-    color: #d6e9e4;
-    font-size: 18px;
-    cursor: pointer;
+    width: 42px; height: 42px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06);
+    color: #d6e9e4; font-size: 17px; cursor: pointer;
     display: inline-flex; align-items: center; justify-content: center;
     transition: transform 0.38s var(--spring), background 0.25s ease, color 0.25s ease;
   }
   .card-icon-btn:active { transform: scale(0.84); }
   .card-icon-btn.liked {
-    color: #ff7c9c;
-    border-color: rgba(255, 124, 156, 0.5);
-    background: rgba(255, 124, 156, 0.14);
-    transform: scale(1.12);
+    color: #ff7c9c; border-color: rgba(255, 124, 156, 0.5);
+    background: rgba(255, 124, 156, 0.14); transform: scale(1.1);
   }
 
   .card-foot-hint {
-    margin-top: 14px;
-    font-size: 12px;
-    color: rgba(255,255,255,0.42);
-    letter-spacing: 0.06em;
+    margin-top: 12px; font-size: 12px; color: rgba(255,255,255,0.48);
+    letter-spacing: 0.05em; font-variant-numeric: tabular-nums;
   }
 
-  /* ==================== BREATHING INTERACTIVE OVERLAY ==================== */
+  /* ==================== BREATHING OVERLAY ==================== */
   .breath-overlay {
-    position: absolute;
-    inset: 0;
-    z-index: 35;
+    position: absolute; inset: 0; z-index: 35;
     background: radial-gradient(circle at center, rgba(8, 34, 34, 0.94), rgba(3, 12, 13, 0.98));
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.45s var(--smooth);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    opacity: 0; pointer-events: none; transition: opacity 0.45s var(--smooth);
   }
-  .breath-overlay.open {
-    opacity: 1;
-    pointer-events: auto;
-  }
+  .breath-overlay.open { opacity: 1; pointer-events: auto; }
   .breath-orb {
-    width: 170px; height: 170px;
-    border-radius: 50%;
+    width: 156px; height: 156px; border-radius: 50%;
     background: radial-gradient(circle at 38% 35%, rgba(164, 255, 228, 0.9), rgba(74, 212, 178, 0.35) 55%, rgba(18, 94, 88, 0.05) 80%);
     box-shadow: 0 0 60px rgba(120, 237, 200, 0.36), inset 0 0 28px rgba(255,255,255,0.4);
     transform: scale(0.68);
     transition: transform 4s ease-in-out, box-shadow 4s ease-in-out;
   }
-  .breath-label {
-    margin-top: 28px;
-    font-size: 22px; font-weight: 600; color: #e8fff8;
-    letter-spacing: 0.1em;
-  }
-  .breath-sec {
-    margin-top: 6px; font-size: 14px; color: var(--mint);
-    font-variant-numeric: tabular-nums;
-  }
+  .breath-label { margin-top: 24px; font-size: 21px; font-weight: 600; color: #e8fff8; letter-spacing: 0.1em; }
+  .breath-sec { margin-top: 5px; font-size: 14px; color: var(--mint); font-variant-numeric: tabular-nums; }
   .breath-skip {
-    margin-top: 24px;
-    border: 1px solid rgba(255,255,255,0.16);
-    background: rgba(255,255,255,0.06);
-    color: var(--muted);
-    padding: 7px 18px; border-radius: 999px; font-size: 13px; cursor: pointer;
+    margin-top: 20px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06);
+    color: var(--muted); padding: 7px 18px; border-radius: 999px; font-size: 13px; cursor: pointer;
   }
 
-  /* ==================== SCROLLABLE WATCH LIST VIEWS (SETTINGS / STYLE / QUOTES) ==================== */
+  /* ==================== SCROLLABLE WATCH LISTS (STRICT SAFE ZONE) ==================== */
   .w-scroll {
-    width: 100%;
-    height: 100%;
-    overflow-y: auto;
-    padding: 64px 50px 84px;
+    width: 100%; height: 100%; overflow-y: auto;
+    padding: 76px 58px 92px;
     scrollbar-width: none;
   }
   .w-scroll::-webkit-scrollbar { display: none; }
 
   .w-page-title {
-    text-align: center;
-    font-size: 21px;
-    font-weight: 700;
-    color: #fff;
-    margin: 0 0 18px;
-    letter-spacing: 0.04em;
+    text-align: center; font-size: 20px; font-weight: 700; color: #fff;
+    margin: 0 0 16px; letter-spacing: 0.04em;
   }
 
-  /* Precision Instrument Heart-Rate Dial Card (DawnUI inspired) */
-  .dial-card {
-    position: relative;
-    padding: 16px 18px;
-    border-radius: 26px;
-    background: linear-gradient(160deg, rgba(255,255,255,0.08), rgba(255,255,255,0.025));
+  .w-nav-card {
+    padding: 13px 16px; border-radius: 22px;
+    background: rgba(16, 36, 36, 0.8);
     border: 1px solid rgba(120, 237, 200, 0.24);
-    margin-bottom: 12px;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.12);
-  }
-  .dial-top {
-    display: flex; justify-content: space-between; align-items: center;
-    font-size: 14px; color: #bfe0d9;
-  }
-  .dial-control {
-    margin-top: 12px;
-    display: flex; align-items: center; justify-content: space-between;
-  }
-  .step-btn {
-    width: 38px; height: 38px; border-radius: 50%;
-    border: 1px solid rgba(255,255,255,0.14);
-    background: rgba(255,255,255,0.06);
-    color: var(--mint); font-size: 22px; font-weight: 500;
-    cursor: pointer; display: flex; align-items: center; justify-content: center;
-    transition: transform 0.3s var(--spring), background 0.2s ease;
-  }
-  .step-btn:active { transform: scale(0.84); background: rgba(120, 237, 200, 0.22); }
-
-  /* Rolling Odometer Number */
-  .odometer-wrap {
-    display: inline-flex; align-items: baseline; gap: 4px;
-  }
-  .odometer-num {
-    font-size: 36px; font-weight: 700; color: var(--mint);
-    font-variant-numeric: tabular-nums;
-    display: inline-block;
-    transition: transform 0.28s var(--spring);
-  }
-  .odometer-num.bump-up { animation: odoUp 0.24s var(--spring); }
-  .odometer-num.bump-down { animation: odoDown 0.24s var(--spring); }
-  @keyframes odoUp {
-    0%   { transform: translateY(10px) scale(0.92); opacity: 0.4; }
-    100% { transform: translateY(0) scale(1); opacity: 1; }
-  }
-  @keyframes odoDown {
-    0%   { transform: translateY(-10px) scale(0.92); opacity: 0.4; }
-    100% { transform: translateY(0) scale(1); opacity: 1; }
-  }
-  .dial-ticks {
-    margin-top: 10px;
-    height: 16px;
-    display: flex; align-items: flex-end; justify-content: space-between;
-    padding: 0 4px;
-  }
-  .dial-tick {
-    width: 2px; border-radius: 2px;
-    background: rgba(255,255,255,0.16);
-    transition: height 0.25s var(--spring), background 0.25s ease;
-  }
-  .dial-tick.active { background: var(--mint); box-shadow: 0 0 8px var(--mint); }
-
-  /* Setting Row + DawnUI Squish Spring Toggle */
-  .w-row {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 15px 18px;
-    border-radius: 24px;
-    background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.07);
-    margin-bottom: 11px;
+    margin-bottom: 10px; cursor: pointer;
     transition: transform 0.3s var(--spring), border-color 0.25s ease;
   }
-  .w-row:hover { border-color: rgba(255,255,255,0.16); }
-  .w-row-title { font-size: 16px; font-weight: 600; color: #f1faf8; }
-  .w-row-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .w-nav-card:hover { border-color: rgba(120, 237, 200, 0.52); }
+  .w-nav-card:active { transform: scale(0.95); }
+  .w-nav-card .nc-t { font-size: 16px; font-weight: 600; color: #fff; }
+  .w-nav-card .nc-s { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+  .dial-card {
+    position: relative; padding: 14px 16px; border-radius: 24px;
+    background: linear-gradient(160deg, rgba(255,255,255,0.08), rgba(255,255,255,0.025));
+    border: 1px solid rgba(120, 237, 200, 0.26); margin-bottom: 11px;
+  }
+  .dial-top { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: #bfe0d9; }
+  .dial-control { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; }
+  .step-btn {
+    width: 36px; height: 36px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06);
+    color: var(--mint); font-size: 20px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: transform 0.3s var(--spring);
+  }
+  .step-btn:active { transform: scale(0.84); }
+  .odometer-num { font-size: 32px; font-weight: 700; color: var(--mint); font-variant-numeric: tabular-nums; display: inline-block; }
+  .odometer-num.bump-up { animation: odoUp 0.24s var(--spring); }
+  .odometer-num.bump-down { animation: odoDown 0.24s var(--spring); }
+  @keyframes odoUp { 0% { transform: translateY(8px) scale(0.92); opacity: 0.4; } 100% { transform: translateY(0) scale(1); opacity: 1; } }
+  @keyframes odoDown { 0% { transform: translateY(-8px) scale(0.92); opacity: 0.4; } 100% { transform: translateY(0) scale(1); opacity: 1; } }
+  .dial-ticks { margin-top: 8px; height: 14px; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 4px; }
+  .dial-tick { width: 2px; border-radius: 2px; background: rgba(255,255,255,0.16); transition: height 0.25s var(--spring), background 0.25s ease; }
+  .dial-tick.active { background: var(--mint); box-shadow: 0 0 8px var(--mint); }
+
+  .w-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 13px 15px; border-radius: 22px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.07);
+    margin-bottom: 10px;
+  }
+  .w-row.clickable { cursor: pointer; transition: transform 0.3s var(--spring); }
+  .w-row.clickable:active { transform: scale(0.96); }
+  .w-row-title { font-size: 15px; font-weight: 600; color: #f1faf8; }
+  .w-row-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .w-row-sub.accent { color: var(--mint); }
 
   .spring-toggle {
-    position: relative;
-    width: 54px; height: 30px;
-    border-radius: 999px;
-    border: 1px solid rgba(255,255,255,0.12);
-    background: rgba(255,255,255,0.1);
-    cursor: pointer;
-    flex-shrink: 0;
+    position: relative; width: 50px; height: 28px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.1);
+    cursor: pointer; flex-shrink: 0;
     transition: background 0.32s ease, border-color 0.32s ease, box-shadow 0.32s ease;
   }
   .spring-toggle::after {
-    content: "";
-    position: absolute;
-    top: 3px; left: 3px;
-    width: 22px; height: 22px;
-    border-radius: 999px;
-    background: #ffffff;
-    box-shadow: 0 3px 8px rgba(0,0,0,0.45);
+    content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px;
+    border-radius: 999px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,0.45);
     transition: transform 0.45s var(--spring), width 0.2s ease;
   }
-  .spring-toggle:active::after { width: 28px; }
+  .spring-toggle:active::after { width: 26px; }
   .spring-toggle.on {
     background: linear-gradient(135deg, #8bf3d2, #4fd4ad);
-    border-color: rgba(120, 237, 200, 0.7);
-    box-shadow: 0 0 18px rgba(120, 237, 200, 0.32);
+    border-color: rgba(120, 237, 200, 0.7); box-shadow: 0 0 16px rgba(120, 237, 200, 0.32);
   }
-  .spring-toggle.on::after {
-    transform: translateX(24px);
-  }
-  .spring-toggle.on:active::after {
-    transform: translateX(18px);
-  }
+  .spring-toggle.on::after { transform: translateX(22px); }
+  .spring-toggle.on:active::after { transform: translateX(16px); }
 
-  /* Style & Font Swatches inside Watch */
-  .swatch-row {
-    display: flex; justify-content: center; gap: 18px;
-    margin-bottom: 18px;
-  }
+  .swatch-row { display: flex; justify-content: center; gap: 14px; margin-bottom: 16px; }
   .swatch {
-    width: 48px; height: 48px; border-radius: 50%;
-    cursor: pointer; position: relative;
-    border: 2px solid transparent;
-    transition: transform 0.4s var(--spring), box-shadow 0.3s ease;
+    width: 42px; height: 42px; border-radius: 50%; cursor: pointer;
+    border: 2px solid transparent; transition: transform 0.4s var(--spring), box-shadow 0.3s ease;
   }
   .swatch:hover { transform: scale(1.1); }
-  .swatch.selected {
-    transform: scale(1.16);
-    border-color: #ffffff;
-    box-shadow: 0 0 0 4px rgba(255,255,255,0.16);
-  }
+  .swatch.selected { transform: scale(1.16); border-color: #fff; box-shadow: 0 0 0 4px rgba(255,255,255,0.16); }
   .swatch[data-t="deep-sea"] { background: radial-gradient(circle at 30% 30%, #8bf3d2, #0b3c3c); }
   .swatch[data-t="midnight"] { background: radial-gradient(circle at 30% 30%, #a4beff, #151e49); }
   .swatch[data-t="sunset"] { background: radial-gradient(circle at 30% 30%, #ffbf7d, #562814); }
   .swatch[data-t="gold-editorial"] { background: radial-gradient(circle at 30% 30%, #f1da9e, #181510); }
 
   .font-choice {
-    padding: 13px 16px;
-    border-radius: 22px;
-    border: 1px solid rgba(255,255,255,0.08);
-    background: rgba(255,255,255,0.04);
-    text-align: center;
-    margin-bottom: 10px;
-    cursor: pointer;
+    padding: 12px 14px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.08);
+    background: rgba(255,255,255,0.04); text-align: center; margin-bottom: 9px; cursor: pointer;
     transition: transform 0.35s var(--spring), border-color 0.25s ease, background 0.25s ease;
   }
-  .font-choice:active { transform: scale(0.95); }
-  .font-choice.selected {
-    border-color: rgba(120, 237, 200, 0.65);
-    background: rgba(120, 237, 200, 0.12);
-    box-shadow: 0 0 20px rgba(120, 237, 200, 0.14);
-  }
-  .font-choice .fc-name { font-size: 17px; color: #fff; }
-  .font-choice .fc-sample { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .font-choice.selected { border-color: rgba(120, 237, 200, 0.65); background: rgba(120, 237, 200, 0.12); }
+  .font-choice .fc-name { font-size: 16px; color: #fff; }
+  .font-choice .fc-sample { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
-  /* Watch Quote Library */
-  .cat-bar {
-    display: flex; justify-content: center; gap: 6px; margin-bottom: 14px; flex-wrap: wrap;
-  }
+  .cat-bar { display: flex; justify-content: center; gap: 5px; margin-bottom: 12px; flex-wrap: wrap; }
   .cat-chip {
-    border: 1px solid rgba(255,255,255,0.1);
-    background: rgba(255,255,255,0.05);
-    color: var(--muted);
-    font-size: 12px; padding: 5px 12px; border-radius: 999px; cursor: pointer;
+    border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.05);
+    color: var(--muted); font-size: 11.5px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
     transition: all 0.3s var(--spring);
   }
-  .cat-chip.active {
-    background: var(--mint); color: #051614; font-weight: 700; border-color: var(--mint);
-    transform: scale(1.06);
-  }
+  .cat-chip.active { background: var(--mint); color: #051614; font-weight: 700; border-color: var(--mint); }
   .w-quote-item {
-    padding: 14px 16px;
-    border-radius: 22px;
-    background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.08);
-    margin-bottom: 10px;
-    cursor: pointer;
-    transition: transform 0.32s var(--spring), border-color 0.25s ease, background 0.25s ease;
+    padding: 12px 14px; border-radius: 20px; background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.08); margin-bottom: 9px; cursor: pointer;
+    transition: transform 0.3s var(--spring), border-color 0.25s ease;
   }
-  .w-quote-item:hover {
-    border-color: rgba(120, 237, 200, 0.4);
-    background: rgba(120, 237, 200, 0.08);
-    transform: translateY(-2px);
-  }
-  .w-quote-item:active { transform: scale(0.95); }
-  .w-quote-text { font-size: 15px; line-height: 1.45; color: #f2faf8; }
-  .w-quote-tag {
-    display: inline-block; margin-top: 7px; font-size: 11px;
-    padding: 2px 9px; border-radius: 999px;
-    background: rgba(255,255,255,0.08); color: var(--mint);
-  }
+  .w-quote-item:hover { border-color: rgba(120, 237, 200, 0.4); }
+  .w-quote-text { font-size: 14px; line-height: 1.45; color: #f2faf8; }
+  .w-quote-tag { display: inline-block; margin-top: 6px; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.08); color: var(--mint); }
 
   /* ==================== RIGHT PANEL: COMPANION STUDIO ==================== */
   .studio {
-    background: var(--panel);
-    border: 1px solid var(--panel-border);
-    border-radius: 28px;
-    padding: 24px 26px;
-    backdrop-filter: blur(22px);
-    box-shadow: 0 24px 60px rgba(0,0,0,0.5);
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
+    background: var(--panel); border: 1px solid var(--panel-border); border-radius: 28px;
+    padding: 24px 26px; backdrop-filter: blur(22px); box-shadow: 0 24px 60px rgba(0,0,0,0.5);
+    display: flex; flex-direction: column; gap: 18px;
   }
-  .studio-head {
-    display: flex; justify-content: space-between; align-items: center;
-  }
-  .studio-head h2 {
-    margin: 0; font-size: 18px; font-weight: 600;
-  }
+  .studio-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .studio-head h2 { margin: 0; font-size: 18px; font-weight: 600; }
   .studio-head small { color: var(--muted); font-size: 12px; display: block; margin-top: 3px; }
 
   .sec-box {
-    background: rgba(255,255,255,0.03);
-    border: 1px solid rgba(255,255,255,0.06);
-    border-radius: 20px;
-    padding: 16px 18px;
+    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 20px; padding: 15px 17px;
   }
   .sec-label {
-    font-size: 12px; font-weight: 600; color: var(--mint);
-    letter-spacing: 0.08em; text-transform: uppercase;
-    margin-bottom: 12px;
-    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; font-weight: 600; color: var(--mint); letter-spacing: 0.06em;
+    margin-bottom: 11px; display: flex; justify-content: space-between; align-items: center;
   }
 
-  .sim-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
+  .sim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .sim-btn {
-    text-align: left;
-    padding: 12px 14px;
-    border-radius: 16px;
-    border: 1px solid rgba(255,255,255,0.09);
-    background: rgba(255,255,255,0.04);
-    color: var(--text);
-    cursor: pointer;
-    font-family: inherit;
+    text-align: left; padding: 11px 13px; border-radius: 16px;
+    border: 1px solid rgba(255,255,255,0.09); background: rgba(255,255,255,0.04);
+    color: var(--text); cursor: pointer; font-family: inherit;
     transition: transform 0.34s var(--spring), border-color 0.25s ease, background 0.25s ease;
   }
   .sim-btn:hover { transform: translateY(-2px); background: rgba(255,255,255,0.075); }
   .sim-btn:active { transform: scale(0.95); }
-  .sim-btn strong { display: block; font-size: 13.5px; margin-bottom: 3px; }
+  .sim-btn strong { display: block; font-size: 13px; margin-bottom: 3px; }
   .sim-btn span { font-size: 11.5px; color: var(--muted); }
-  .sim-btn[data-sim="deep-sea"]:hover { border-color: rgba(120,237,200,0.5); }
-  .sim-btn[data-sim="midnight"]:hover { border-color: rgba(159,183,255,0.5); }
-  .sim-btn[data-sim="sunset"]:hover { border-color: rgba(255,182,115,0.5); }
-  .sim-btn[data-sim="gold-editorial"]:hover { border-color: rgba(230,201,138,0.55); }
 
-  .slider-row {
-    display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;
-  }
+  .slider-row { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; }
   .slider-row:last-child { margin-bottom: 0; }
-  .slider-meta {
-    display: flex; justify-content: space-between; font-size: 13px; color: #d7e9e5;
-  }
+  .slider-meta { display: flex; justify-content: space-between; font-size: 13px; color: #d7e9e5; }
   .slider-meta b { color: var(--mint); font-variant-numeric: tabular-nums; }
 
   input[type="range"] {
-    -webkit-appearance: none; appearance: none;
-    width: 100%; height: 6px; border-radius: 999px;
+    -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 999px;
     background: rgba(255,255,255,0.12); outline: none; cursor: pointer;
   }
   input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none; appearance: none;
-    width: 18px; height: 18px; border-radius: 50%;
-    background: var(--mint);
-    box-shadow: 0 0 14px rgba(120, 237, 200, 0.65);
-    transition: transform 0.2s var(--spring);
+    -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 50%;
+    background: var(--mint); box-shadow: 0 0 14px rgba(120, 237, 200, 0.65);
   }
-  input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
 
-  .composer {
-    display: flex; flex-direction: column; gap: 10px;
+  .timeout-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tpill {
+    border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.04);
+    color: var(--muted); font-size: 12px; padding: 5px 11px; border-radius: 999px; cursor: pointer;
+    transition: all 0.25s var(--spring);
   }
+  .tpill.active { background: var(--mint); color: #051513; font-weight: 700; border-color: var(--mint); }
+
+  .composer { display: flex; flex-direction: column; gap: 9px; }
   .composer textarea {
-    width: 100%; min-height: 70px; resize: none;
-    border-radius: 14px;
-    border: 1px solid rgba(255,255,255,0.1);
-    background: rgba(6, 11, 14, 0.72);
+    width: 100%; min-height: 66px; resize: none; border-radius: 14px;
+    border: 1px solid rgba(255,255,255,0.1); background: rgba(6, 11, 14, 0.72);
     color: #fff; font-family: inherit; font-size: 13.5px; line-height: 1.5;
-    padding: 10px 12px; outline: none;
-    user-select: text; -webkit-user-select: text;
-    transition: border-color 0.25s ease;
+    padding: 10px 12px; outline: none; user-select: text; -webkit-user-select: text;
   }
   .composer textarea:focus { border-color: rgba(120, 237, 200, 0.55); }
-  .composer-bar {
-    display: flex; gap: 8px; align-items: center;
-  }
+  .composer-bar { display: flex; gap: 8px; align-items: center; }
   .composer select {
-    flex: 1;
-    border-radius: 12px;
-    border: 1px solid rgba(255,255,255,0.12);
-    background: #0c1418; color: var(--text);
-    font-family: inherit; font-size: 13px; padding: 9px 10px; outline: none;
+    flex: 1; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12);
+    background: #0c1418; color: var(--text); font-family: inherit; font-size: 13px; padding: 9px 10px;
   }
   .push-btn {
-    border: 0; border-radius: 12px;
-    background: linear-gradient(135deg, #8af3d2, #54d9b2);
+    border: 0; border-radius: 12px; background: linear-gradient(135deg, #8af3d2, #54d9b2);
     color: #051613; font-family: inherit; font-size: 13px; font-weight: 700;
     padding: 10px 16px; cursor: pointer;
     box-shadow: 0 6px 18px rgba(120, 237, 200, 0.28);
-    transition: transform 0.3s var(--spring);
   }
-  .push-btn:active { transform: scale(0.94); }
 
-  .mini-toggles {
-    display: flex; gap: 10px; flex-wrap: wrap;
-  }
+  .mini-toggles { display: flex; gap: 8px; flex-wrap: wrap; }
   .mini-chip {
-    display: inline-flex; align-items: center; gap: 7px;
-    font-size: 12px; color: var(--muted);
-    padding: 6px 12px; border-radius: 999px;
-    border: 1px solid rgba(255,255,255,0.09);
-    background: rgba(255,255,255,0.03);
-    cursor: pointer;
-    transition: all 0.25s ease;
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
+    padding: 6px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.09);
+    background: rgba(255,255,255,0.03); cursor: pointer;
   }
-  .mini-chip.on {
-    color: var(--mint); border-color: rgba(120,237,200,0.4); background: rgba(120,237,200,0.1);
-  }
+  .mini-chip.on { color: var(--mint); border-color: rgba(120,237,200,0.4); background: rgba(120,237,200,0.1); }
 </style>
 </head>
 <body>
 
 <div class="layout">
-  <!-- LEFT: 480x480 WATCH INTERACTIVE STAGE -->
+  <!-- LEFT: 480x480 WATCH STAGE -->
   <section class="stage">
     <div class="stage-header">
-      <h1>KnowMe Watch 动效原型 <span class="badge-live">480×480 OLED · 60fps</span></h1>
-      <p>滚动鼠标滚轮可模拟手表左侧表冠旋转（带阻尼刻度与震感模拟）· 点击右侧按钮可模拟息屏弹窗</p>
+      <h1>KnowMe Watch v1.0.1 原型 <span class="badge-live">480×480 圆形安全区 · 10s 状态栏保留</span></h1>
+      <p>已同步真机 v1.0.1：极简首页 · 二级全收设置 · 超时未点自动退回并留在顶部状态栏 · 名家原句与脉搏注脚</p>
     </div>
 
     <div class="nav-pills" id="navPills">
       <div class="nav-indicator" id="navIndicator"></div>
-      <button class="nav-pill active" data-view="home">首页总览</button>
+      <button class="nav-pill active" data-view="home">极简首页</button>
       <button class="nav-pill" data-view="card">治愈卡片</button>
-      <button class="nav-pill" data-view="settings">触发设置</button>
+      <button class="nav-pill" data-view="settings">知我设置</button>
       <button class="nav-pill" data-view="style">样式字体</button>
       <button class="nav-pill" data-view="quotes">我的文案</button>
     </div>
@@ -1004,8 +707,7 @@
       <div class="strap-top"></div>
       <div class="strap-bottom"></div>
 
-      <!-- Interactive Left Rotary Crown -->
-      <div class="crown-assembly" id="crownAssembly" title="拖动或滚动滚轮体验表冠交互">
+      <div class="crown-assembly" id="crownAssembly" title="滚轮或拖拽体验表冠阻尼震感">
         <div class="crown-hint">左侧表冠<span>滚轮 / 拖拽</span></div>
         <div class="crown-knurl" id="crownKnurl"></div>
       </div>
@@ -1013,10 +715,15 @@
 
       <div class="watch-bezel">
         <div class="watch-screen" id="watchScreen">
-          <!-- 60fps Fluid / Star / Halo / Particle Canvas -->
           <canvas id="watchFxCanvas" width="480" height="480"></canvas>
 
-          <!-- Left Curved Scrollbar Indicator -->
+          <!-- Top Status Bar Pill (Appears when card auto-dismisses without click!) -->
+          <button class="status-pill" id="statusPill" title="点击重新打开未读卡片">
+            <span class="sp-dot"></span>
+            <span id="statusPillText">状态栏 · 1 条未读短句</span>
+          </button>
+
+          <!-- Left Curved Scrollbar -->
           <svg class="curved-scroll-track" id="curvedScroll" viewBox="0 0 480 480">
             <path d="M 42 155 A 212 212 0 0 0 42 325" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="5" stroke-linecap="round"/>
             <path id="curvedThumb" d="M 42 155 A 212 212 0 0 0 42 325" fill="none" stroke="#78edc8" stroke-width="5" stroke-linecap="round" stroke-dasharray="48 220" stroke-dashoffset="0"/>
@@ -1024,22 +731,25 @@
 
           <!-- AOD Sleep Curtain -->
           <div class="sleep-curtain" id="sleepCurtain">
-            <div class="aod-clock" id="aodClock">00:42</div>
+            <div class="aod-clock" id="aodClock">00:46</div>
             <div class="aod-sub">息屏守护中 · 等待触发</div>
           </div>
 
-          <!-- VIEW 1: HOME -->
+          <!-- VIEW 1: ULTRA-CLEAN HOME (ONLY GUARD TOGGLE + SINGLE SETTINGS ENTRY) -->
           <div class="w-view home-view active" id="view-home">
-            <div class="home-status-dot"><span class="pulse-dot"></span><span id="homeStateLabel">知我 · 守护中</span></div>
+            <div class="home-status-dot">
+              <span class="pulse-dot" id="homeDot"></span>
+              <span id="homeStateLabel">知我 · 守护中</span>
+            </div>
             <div class="home-bpm-wrap">
               <div class="home-bpm" id="homeBpm">72</div>
               <div class="home-bpm-unit">bpm</div>
             </div>
             <div class="home-meta" id="homeMeta">在腕 · 静坐平稳</div>
-            <div class="home-today" id="homeToday">今日已轻震陪伴 2 次 · 阈值 &gt; 100 bpm</div>
+            <div class="home-today" id="homeToday">阈值 &gt; 100 · 停留 10s · 今日 2 次</div>
             <div class="home-actions">
-              <button class="glass-btn" onclick="switchView('quotes')">文案库</button>
-              <button class="glass-btn primary" onclick="switchView('settings')">设置</button>
+              <button class="glass-btn primary" id="homeGuardBtn">暂停守护</button>
+              <button class="glass-btn" onclick="switchView('settings')">设置</button>
             </div>
           </div>
 
@@ -1047,79 +757,86 @@
           <div class="w-view card-view" id="view-card" data-theme="deep-sea">
             <div class="editorial-line top"></div>
             <div class="editorial-line bottom"></div>
-            <div class="card-kicker" id="cardKicker">106 bpm · 静坐紧绷</div>
+            <div class="card-kicker" id="cardKicker">108 bpm · 坐着没动，心跳快了</div>
             <div class="card-quote-stage" id="cardQuoteStage">
-              <div class="quote-line">心跳快了一点，</div>
-              <div class="quote-line">先松开肩膀，</div>
-              <div class="quote-line">慢慢呼一口气。</div>
+              <div class="quote-line">如果你掉进了黑暗里，</div>
+              <div class="quote-line">你能做的，不过是静心等待，</div>
+              <div class="quote-line">直到你的双眼适应黑暗。</div>
             </div>
-            <div class="card-cta-row">
-              <button class="card-main-btn" id="cardMainBtn">呼出一口气</button>
-              <button class="card-icon-btn" id="cardLikeBtn" title="收藏 / 戳中了">♡</button>
-              <button class="card-icon-btn" id="cardNextBtn" title="切换下一句">↻</button>
-            </div>
-            <div class="card-foot-hint" id="cardFootHint">旋转表冠可切换同场景文案</div>
+            <div class="card-author" id="cardAuthor">—— 村上春树</div>
+            <div class="card-cta-row" id="cardCtaRow"></div>
+            <div class="card-foot-hint" id="cardFootHint">10s 后收入状态栏</div>
           </div>
 
-          <!-- BREATHING EXERCISE OVERLAY -->
+          <!-- 15s BREATHING OVERLAY -->
           <div class="breath-overlay" id="breathOverlay">
             <div class="breath-orb" id="breathOrb"></div>
             <div class="breath-label" id="breathLabel">慢慢吸气</div>
             <div class="breath-sec" id="breathSec">4 秒</div>
-            <button class="breath-skip" id="breathSkip">完成，回到表盘</button>
+            <button class="breath-skip" id="breathSkip">好了，回表盘</button>
           </div>
 
-          <!-- VIEW 3: SETTINGS -->
+          <!-- VIEW 3: UNIFIED SETTINGS HUB -->
           <div class="w-view" id="view-settings">
             <div class="w-scroll" id="scroll-settings">
-              <h3 class="w-page-title">触发与守护设置</h3>
+              <h3 class="w-page-title">知我设置</h3>
+
+              <div class="w-nav-card" onclick="switchView('style')">
+                <div class="nc-t">样式与字体  ›</div>
+                <div class="nc-s">四套皮肤 · 三种字体 · 震感体验</div>
+              </div>
+              <div class="w-nav-card" onclick="switchView('quotes')">
+                <div class="nc-t">我的文案库  ›</div>
+                <div class="nc-s">名家原句 · 自定义短句增删</div>
+              </div>
+              <div class="w-nav-card" id="settingsPreviewBtn">
+                <div class="nc-t">立即预览卡片  ›</div>
+                <div class="nc-s">体验脉搏注脚与 10s 自动收入状态栏</div>
+              </div>
 
               <div class="dial-card">
                 <div class="dial-top">
                   <span>静态心率弹窗阈值</span>
-                  <span style="color:var(--mint);font-size:12px;">表冠可微调</span>
+                  <span style="color:var(--mint);font-size:11px;">表冠可调</span>
                 </div>
                 <div class="dial-control">
                   <button class="step-btn" id="hrMinus">−</button>
-                  <div class="odometer-wrap">
-                    <span class="odometer-num" id="watchHrThreshold">100</span>
-                    <span style="font-size:14px;color:var(--muted);">bpm</span>
-                  </div>
+                  <div><span class="odometer-num" id="watchHrThreshold">100</span> <span style="font-size:13px;color:var(--muted);">bpm</span></div>
                   <button class="step-btn" id="hrPlus">+</button>
                 </div>
                 <div class="dial-ticks" id="dialTicks"></div>
               </div>
 
+              <div class="w-row clickable" id="watchTimeoutRow">
+                <div>
+                  <div class="w-row-title">卡片弹出停留时长</div>
+                  <div class="w-row-sub accent" id="watchTimeoutSub">10 秒（超时收入状态栏）</div>
+                </div>
+                <span style="color:var(--muted);">›</span>
+              </div>
+
               <div class="w-row">
                 <div>
-                  <div class="w-row-title">焦虑紧绷识别</div>
-                  <div class="w-row-sub">手腕静止 + 心率持续偏高</div>
+                  <div class="w-row-title">静坐心率异动</div>
+                  <div class="w-row-sub">静止超阈值时弹卡</div>
                 </div>
                 <div class="spring-toggle on" data-toggle="anxiety"></div>
               </div>
 
               <div class="w-row">
                 <div>
-                  <div class="w-row-title">深夜未睡提醒</div>
-                  <div class="w-row-sub" id="watchSleepSub">23:30 后且设备仍活跃</div>
+                  <div class="w-row-title">深夜未睡守护</div>
+                  <div class="w-row-sub">23:30 后且活跃时提醒</div>
                 </div>
                 <div class="spring-toggle on" data-toggle="lateNight"></div>
               </div>
 
               <div class="w-row">
                 <div>
-                  <div class="w-row-title">防误震睡眠红线</div>
-                  <div class="w-row-sub">锁屏且心率平稳时绝对静默</div>
+                  <div class="w-row-title">表冠刻度震感</div>
+                  <div class="w-row-sub">旋动表冠微震反馈</div>
                 </div>
-                <div class="spring-toggle on" data-toggle="sleepGuard"></div>
-              </div>
-
-              <div class="w-row">
-                <div>
-                  <div class="w-row-title">防打扰冷却</div>
-                  <div class="w-row-sub">同类间隔 2h · 每日上限 4 次</div>
-                </div>
-                <span style="color:var(--mint);font-size:13px;font-weight:600;">克制</span>
+                <div class="spring-toggle on" data-toggle="haptic"></div>
               </div>
             </div>
           </div>
@@ -1127,8 +844,8 @@
           <!-- VIEW 4: STYLE & FONT -->
           <div class="w-view" id="view-style">
             <div class="w-scroll" id="scroll-style">
-              <h3 class="w-page-title">卡片样式与字体</h3>
-              <div class="swatch-row" id="swatchRow">
+              <h3 class="w-page-title">样式与字体</h3>
+              <div class="swatch-row">
                 <div class="swatch selected" data-t="deep-sea" title="深海呼吸"></div>
                 <div class="swatch" data-t="midnight" title="午夜月光"></div>
                 <div class="swatch" data-t="sunset" title="落日暖金"></div>
@@ -1137,39 +854,34 @@
 
               <div class="font-choice selected" data-font="serif">
                 <div class="fc-name" style="font-family:var(--font-serif);">人文宋体 · 静谧治愈</div>
-                <div class="fc-sample">心跳快了一点，先松开肩膀。</div>
+                <div class="fc-sample">如果你掉进了黑暗里，静心等待。</div>
               </div>
               <div class="font-choice" data-font="round">
                 <div class="fc-name" style="font-family:var(--font-round);">温润圆体 · 深夜陪伴</div>
-                <div class="fc-sample">世界已经睡着了，去躺下吧。</div>
+                <div class="fc-sample">白天属于世界，黑夜属于自己。</div>
               </div>
               <div class="font-choice" data-font="sans">
                 <div class="fc-name" style="font-family:var(--font-sans);">极简黑体 · 清醒克制</div>
-                <div class="fc-sample">慢一点没关系，方向是对的。</div>
+                <div class="fc-sample">岁月不饶人，我亦未曾饶过岁月。</div>
               </div>
 
-              <div class="w-row" style="margin-top:12px;">
-                <div>
-                  <div class="w-row-title">表冠刻度震感</div>
-                  <div class="w-row-sub">SCROLL_TICK 线性马达微震</div>
-                </div>
-                <div class="spring-toggle on" data-toggle="haptic"></div>
-              </div>
+              <button class="glass-btn" style="width:100%;margin-top:8px;" onclick="switchView('settings')">返回设置</button>
             </div>
           </div>
 
-          <!-- VIEW 5: CUSTOM QUOTES -->
+          <!-- VIEW 5: MY QUOTES -->
           <div class="w-view" id="view-quotes">
             <div class="w-scroll" id="scroll-quotes">
-              <h3 class="w-page-title">我的治愈文案</h3>
+              <h3 class="w-page-title">我的文案</h3>
               <div class="cat-bar" id="catBar">
                 <button class="cat-chip active" data-cat="all">全部</button>
-                <button class="cat-chip" data-cat="deep-sea">焦虑</button>
-                <button class="cat-chip" data-cat="midnight">熬夜</button>
-                <button class="cat-chip" data-cat="sunset">疲惫</button>
-                <button class="cat-chip" data-cat="gold-editorial">自定义</button>
+                <button class="cat-chip" data-cat="deep-sea">深海</button>
+                <button class="cat-chip" data-cat="midnight">月光</button>
+                <button class="cat-chip" data-cat="sunset">暖金</button>
+                <button class="cat-chip" data-cat="gold-editorial">黑金</button>
               </div>
               <div id="watchQuoteList"></div>
+              <button class="glass-btn" style="width:100%;margin-top:8px;" onclick="switchView('settings')">返回设置</button>
             </div>
           </div>
         </div>
@@ -1181,67 +893,77 @@
   <aside class="studio">
     <div class="studio-head">
       <div>
-        <h2>知我 · 陪伴工坊 &amp; 动效模拟器</h2>
-        <small>这里改参数或写自定义文案，左侧 480×480 手表实时联动</small>
+        <h2>知我 · 陪伴工坊 &amp; v1.0.1 模拟器</h2>
+        <small>不点击卡片等待倒计时归零，观察自动退回并收入手表顶部状态栏</small>
       </div>
       <div class="mini-toggles">
-        <button class="mini-chip on" id="soundChip">🔊 表冠咔哒音效</button>
-        <button class="mini-chip" id="sleepToggleChip">🌙 息屏预览</button>
+        <button class="mini-chip on" id="soundChip">🔊 表冠咔哒声</button>
+        <button class="mini-chip" id="sleepToggleChip">🌙 息屏</button>
       </div>
     </div>
 
     <div class="sec-box">
       <div class="sec-label">
-        <span>1. 一键模拟「息屏 → 震动 → 活体弹卡」</span>
-        <span style="color:var(--muted);font-weight:400;">4 套不同光影与动效</span>
+        <span>1. 模拟「息屏 → 脉搏注脚 → 活体弹卡」</span>
+        <span style="color:var(--muted);font-weight:400;">4 种心跳状态分桶</span>
       </div>
       <div class="sim-grid">
         <button class="sim-btn" data-sim="deep-sea">
-          <strong style="color:#8cf3d3;">🌊 心率偏高 · 深海呼吸</strong>
-          <span>AGSL 流体极光 + 心跳降频环 + 呼吸球</span>
+          <strong style="color:#8cf3d3;">🌊 静坐飙高 · 深海呼吸</strong>
+          <span>108 bpm · 双向情绪(开心/呼口气)</span>
         </button>
         <button class="sim-btn" data-sim="midnight">
-          <strong style="color:#b8cbff;">🌙 深夜未睡 · 午夜月光</strong>
-          <span>星尘粒子漂浮 + 弯月弧线绘制</span>
+          <strong style="color:#b8cbff;">🌙 深夜未眠 · 午夜月光</strong>
+          <span>00:46 · 84 bpm 还未入眠</span>
         </button>
         <button class="sim-btn" data-sim="sunset">
-          <strong style="color:#ffc48c;">🌅 奔波停歇 · 落日暖金</strong>
-          <span>暖琥珀热浪流体 + 文字扫光</span>
+          <strong style="color:#ffc48c;">🌅 飙高回落 · 落日暖金</strong>
+          <span>72 bpm · 刚从 112 安静下来</span>
         </button>
         <button class="sim-btn" data-sim="gold-editorial">
-          <strong style="color:#edd49c;">✦ 自定义金句 · 黑金杂志</strong>
-          <span>香槟金线展开 + 3D 景深切句</span>
+          <strong style="color:#edd49c;">✦ 高光清醒 · 黑金杂志</strong>
+          <span>木心 / 加缪 / 王小波</span>
         </button>
       </div>
     </div>
 
     <div class="sec-box">
       <div class="sec-label">
-        <span>2. 心率阈值与实时心率联动测试</span>
+        <span>2. 心率阈值 &amp; 卡片停留时长（默认 10 秒）</span>
         <span id="triggerBadge" style="color:var(--muted);font-weight:500;">当前平稳</span>
       </div>
       <div class="slider-row">
         <div class="slider-meta"><span>静态心率弹窗阈值</span><b id="studioThresholdVal">100 bpm</b></div>
-        <input type="range" id="studioThreshold" min="80" max="130" value="100" />
+        <input type="range" id="studioThreshold" min="75" max="140" value="100" />
       </div>
       <div class="slider-row">
-        <div class="slider-meta"><span>模拟当前手腕心率（拉过阈值自动震动弹卡！）</span><b id="studioLiveHrVal">72 bpm</b></div>
-        <input type="range" id="studioLiveHr" min="55" max="135" value="72" />
+        <div class="slider-meta"><span>模拟手腕心率（拉过阈值自动震动弹卡）</span><b id="studioLiveHrVal">72 bpm</b></div>
+        <input type="range" id="studioLiveHr" min="55" max="140" value="72" />
+      </div>
+      <div class="slider-row" style="margin-top:4px;">
+        <div class="slider-meta"><span>卡片停留时长（超时未点自动回首页并留状态栏）</span></div>
+        <div class="timeout-pills" id="timeoutPills">
+          <button class="tpill" data-sec="5">5 秒（快测）</button>
+          <button class="tpill active" data-sec="10">10 秒（默认）</button>
+          <button class="tpill" data-sec="15">15 秒</button>
+          <button class="tpill" data-sec="30">30 秒</button>
+          <button class="tpill" data-sec="0">手动关闭</button>
+        </div>
       </div>
     </div>
 
     <div class="sec-box">
       <div class="sec-label">
-        <span>3. 自定义文案 → 实时同步到手表弹出</span>
+        <span>3. 自定义文案 → 同步并弹出预览</span>
       </div>
       <div class="composer">
-        <textarea id="customQuoteInput" placeholder="写一句给未来自己的话（可换行，建议 15~30 字）&#10;例如：别急着把今天过完，先喝口温水，你已经很努力了。"></textarea>
+        <textarea id="customQuoteInput" placeholder="写一句属于你自己的话（可换行）&#10;例如：舞台再大，不上台永远只是观众。"></textarea>
         <div class="composer-bar">
           <select id="customThemeSelect">
-            <option value="gold-editorial">绑定皮肤：黑金杂志（自定义）</option>
-            <option value="deep-sea">绑定皮肤：深海呼吸（焦虑）</option>
-            <option value="midnight">绑定皮肤：午夜月光（熬夜）</option>
-            <option value="sunset">绑定皮肤：落日暖金（疲惫）</option>
+            <option value="gold-editorial">黑金杂志（自定义）</option>
+            <option value="deep-sea">深海呼吸（静坐飙高）</option>
+            <option value="midnight">午夜月光（深夜未眠）</option>
+            <option value="sunset">落日暖金（飙高回落）</option>
           </select>
           <button class="push-btn" id="pushQuoteBtn">同步并弹卡 ↗</button>
         </div>
@@ -1252,36 +974,56 @@
 
 <script>
 (() => {
-  // ==================== STATE ====================
   const state = {
     view: 'home',
+    guardianOn: true,
     theme: 'deep-sea',
     font: 'serif',
     hrThreshold: 100,
     liveHr: 72,
+    cardTimeoutSec: 10,
     asleep: false,
     soundOn: true,
-    hapticOn: true,
     liked: false,
+    dualMood: false,
+    userInteracted: false,
     crownOffset: 0,
-    cardRingBpm: 106,
+    cardRingBpm: 108,
     cardRevealedAt: 0,
     activeQuoteIndex: 0,
     filterCat: 'all',
-    toggles: { anxiety: true, lateNight: true, sleepGuard: true, haptic: true },
+    currentCard: null,
+    missedCard: null,
+    toggles: { anxiety: true, lateNight: true, haptic: true },
     quotes: [
-      { theme: 'deep-sea', kicker: '106 bpm · 静坐紧绷', cta: '呼出一口气', lines: ['心跳快了一点，', '先松开肩膀，', '慢慢呼一口气。'] },
-      { theme: 'deep-sea', kicker: '104 bpm · 工位专注 2.5h', cta: '呼出一口气', lines: ['屏幕里的事不会跑，', '但你的心跳需要', '先慢下来三秒。'] },
-      { theme: 'midnight', kicker: '00:42 · 屏幕仍活跃', cta: '准备睡了', lines: ['世界已经睡着了，', '今天做得够好了，', '去躺下吧。'] },
-      { theme: 'midnight', kicker: '01:15 · 深夜守护', cta: '好的，去睡', lines: ['太晚了，', '把屏幕关掉吧，', '明天醒来又是新的。'] },
-      { theme: 'sunset', kicker: '刚停歇 · 辛苦了', cta: '收到了', lines: ['这一段路已经走完，', '允许自己', '慢慢缓一缓。'] },
-      { theme: 'sunset', kicker: '刚到家 · 放松时刻', cta: '收到了', lines: ['外面的喧嚣留在门外，', '此刻只需要', '好好照顾自己。'] },
-      { theme: 'gold-editorial', kicker: '我的收藏文案', cta: '下一句', lines: ['慢一点没关系，', '方向是对的，', '时间站在你这边。'] },
-      { theme: 'gold-editorial', kicker: '我的自定义文案', cta: '下一句', lines: ['不必向任何人证明，', '你只需要忠于', '此刻真实的心跳。'] },
+      { theme: 'deep-sea', kicker: '108 bpm · 坐着没动，心跳快了', author: '村上春树', dual: true,
+        lines: ['如果你掉进了黑暗里，', '你能做的，不过是静心等待，', '直到你的双眼适应黑暗。'] },
+      { theme: 'deep-sea', kicker: '104 bpm · 坐着没动，心跳快了', author: '村上春树', dual: true,
+        lines: ['不管全世界怎么说，', '我都认为自己的感受才是正确的，', '绝不打乱自己的节奏。'] },
+      { theme: 'deep-sea', kicker: '106 bpm · 坐着没动，心跳快了', author: '加缪', dual: true,
+        lines: ['自由不是选择做什么，', '而是拒绝成为', '被期待的任何人。'] },
+      { theme: 'midnight', kicker: '00:46 · 84 bpm 还未入眠', author: '深夜摘抄', dual: false,
+        lines: ['白天属于世界，疲于奔命；', '黑夜属于自己，辗转反侧。'] },
+      { theme: 'midnight', kicker: '01:12 · 82 bpm 还未入眠', author: '村上春树', dual: false,
+        lines: ['哪里会有人喜欢孤独，', '不过是不喜欢失望罢了。'] },
+      { theme: 'midnight', kicker: '01:28 · 79 bpm 还未入眠', author: '马尔克斯', dual: false,
+        lines: ['过去都是假的，', '回忆是一条没有归途的路。'] },
+      { theme: 'sunset', kicker: '72 bpm · 从 112 安静下来', author: '余华', dual: false,
+        lines: ['一个人能平静地', '过完这一生，', '就已经是很了不起了。'] },
+      { theme: 'sunset', kicker: '74 bpm · 刚刚静下来', author: '木心', dual: false,
+        lines: ['生活的最佳状态，', '是冷冷清清地', '风风火火。'] },
+      { theme: 'gold-editorial', kicker: '知我 · 黑金杂志', author: '木心', dual: false,
+        lines: ['岁月不饶人，', '我亦未曾饶过岁月。'] },
+      { theme: 'gold-editorial', kicker: '知我 · 黑金杂志', author: '木心', dual: false,
+        lines: ['所谓无底深渊，', '下去，也是前程万里。'] },
+      { theme: 'gold-editorial', kicker: '✨ 此刻高光', author: '《白日梦想家》', dual: false,
+        lines: ['美好的事物', '从不寻求关注。'] },
+      { theme: 'gold-editorial', kicker: '知我 · 黑金杂志', author: '王小波', dual: false,
+        lines: ['你必须按所想去生活，', '否则你只能按生活去想。'] },
     ]
   };
 
-  // ==================== WEB AUDIO TACTILE CLICK (SIMULATES LINEAR MOTOR HAPTIC) ====================
+  // ==================== WEB AUDIO TACTILE CLICK ====================
   let audioCtx = null;
   function playTick(kind = 'tick') {
     if (!state.soundOn || !state.toggles.haptic) return;
@@ -1291,8 +1033,7 @@
       const now = audioCtx.currentTime;
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
+      osc.connect(gain); gain.connect(audioCtx.destination);
       if (kind === 'tick') {
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(190, now);
@@ -1345,7 +1086,7 @@
     setTimeout(() => rip.remove(), 580);
   });
 
-  // ==================== NAVIGATION & FLUID PILL INDICATOR ====================
+  // ==================== NAVIGATION ====================
   const navPills = document.getElementById('navPills');
   const navIndicator = document.getElementById('navIndicator');
   function updateNavIndicator() {
@@ -1356,6 +1097,7 @@
   }
 
   window.switchView = function(viewName) {
+    if (state.view === 'card' && viewName !== 'card') stopCardAutoDismiss();
     state.view = viewName;
     if (state.asleep) setAsleep(false);
     document.querySelectorAll('.nav-pill').forEach(b =>
@@ -1366,12 +1108,17 @@
       v.classList.toggle('active', v.id === 'view-' + viewName));
 
     if (viewName === 'card') {
+      if (!state.currentCard) {
+        showCard(state.quotes[0], false);
+        return;
+      }
       const cv = document.getElementById('view-card');
       cv.classList.remove('revealed');
       state.cardRevealedAt = performance.now();
       requestAnimationFrame(() => requestAnimationFrame(() => cv.classList.add('revealed')));
     }
     if (viewName === 'quotes') renderWatchQuotes();
+    updateStatusPillVisibility();
     playTick('tick');
   };
 
@@ -1382,85 +1129,209 @@
   window.addEventListener('resize', updateNavIndicator);
   setTimeout(updateNavIndicator, 40);
 
+  // ==================== HOME GUARDIAN TOGGLE ====================
+  const homeGuardBtn = document.getElementById('homeGuardBtn');
+  homeGuardBtn.addEventListener('click', () => {
+    state.guardianOn = !state.guardianOn;
+    playTick('tick');
+    spawnBurst(240, 290, state.guardianOn ? '#78edc8' : '#8ea6a2', 20);
+    refreshHomeUi();
+  });
+
+  function refreshHomeUi() {
+    document.getElementById('homeDot').classList.toggle('paused', !state.guardianOn);
+    document.getElementById('homeStateLabel').textContent = state.guardianOn ? '知我 · 守护中' : '知我 · 未开启';
+    document.getElementById('homeStateLabel').style.color = state.guardianOn ? 'var(--mint)' : 'var(--muted)';
+    homeGuardBtn.textContent = state.guardianOn ? '暂停守护' : '开启守护';
+    homeGuardBtn.classList.toggle('primary', !state.guardianOn);
+    const tLabel = state.cardTimeoutSec <= 0 ? '手动' : state.cardTimeoutSec + 's';
+    document.getElementById('homeToday').textContent = `阈值 > ${state.hrThreshold} · 停留 ${tLabel} · 今日 2 次`;
+  }
+
+  // ==================== CARD TIMEOUT & STATUS BAR RETENTION (v1.0.1) ====================
+  let autoDismissTimer = null;
+  let autoRemain = 0;
+
+  function stopCardAutoDismiss() {
+    clearInterval(autoDismissTimer);
+    autoDismissTimer = null;
+  }
+
+  function markCardInteracted() {
+    if (!state.userInteracted) {
+      state.userInteracted = true;
+      stopCardAutoDismiss();
+      document.getElementById('cardFootHint').textContent = state.dualMood ? '告诉我此刻心情' : '旋转表冠可切句';
+    }
+  }
+
+  function startCardAutoDismiss() {
+    stopCardAutoDismiss();
+    if (state.cardTimeoutSec <= 0 || state.userInteracted) {
+      document.getElementById('cardFootHint').textContent = state.dualMood ? '告诉我此刻心情' : '旋转表冠可切句';
+      return;
+    }
+    autoRemain = state.cardTimeoutSec;
+    document.getElementById('cardFootHint').textContent = `${autoRemain}s 后收入状态栏`;
+    autoDismissTimer = setInterval(() => {
+      if (state.userInteracted || state.view !== 'card') {
+        stopCardAutoDismiss();
+        return;
+      }
+      autoRemain--;
+      if (autoRemain <= 0) {
+        stopCardAutoDismiss();
+        // Keep unread quote in top status bar pill & return to home!
+        state.missedCard = state.currentCard;
+        switchView('home');
+        updateStatusPillVisibility();
+      } else {
+        document.getElementById('cardFootHint').textContent = `${autoRemain}s 后收入状态栏`;
+      }
+    }, 1000);
+  }
+
+  function updateStatusPillVisibility() {
+    const pill = document.getElementById('statusPill');
+    const shouldShow = Boolean(state.missedCard) && state.view !== 'card' && !state.asleep;
+    pill.classList.toggle('show', shouldShow);
+    if (state.missedCard) {
+      document.getElementById('statusPillText').textContent = `状态栏 · 未读：${state.missedCard.author || '知我短句'}`;
+    }
+  }
+
+  document.getElementById('statusPill').addEventListener('click', () => {
+    if (!state.missedCard) return;
+    const reopen = state.missedCard;
+    state.missedCard = null;
+    updateStatusPillVisibility();
+    showCard(reopen, false);
+  });
+
   // ==================== HEALING CARD LOGIC ====================
   function showCard(quoteObj, fromSleep = false) {
+    state.currentCard = quoteObj;
     state.theme = quoteObj.theme;
+    state.dualMood = Boolean(quoteObj.dual);
     state.liked = false;
-    document.getElementById('cardLikeBtn').classList.remove('liked');
-    document.getElementById('cardLikeBtn').textContent = '♡';
+    state.userInteracted = false;
 
     const cv = document.getElementById('view-card');
     cv.dataset.theme = quoteObj.theme;
     document.getElementById('cardKicker').textContent = quoteObj.kicker;
-    document.getElementById('cardMainBtn').textContent = quoteObj.cta || '收到了';
+    document.getElementById('cardAuthor').textContent = quoteObj.author ? `—— ${quoteObj.author}` : '';
+    document.getElementById('cardAuthor').style.display = quoteObj.author ? 'block' : 'none';
 
     const stage = document.getElementById('cardQuoteStage');
     stage.innerHTML = quoteObj.lines.map(l => `<div class="quote-line">${escapeHtml(l)}</div>`).join('');
 
-    // Sync swatches
+    rebuildCardButtons();
+
     document.querySelectorAll('.swatch').forEach(s =>
       s.classList.toggle('selected', s.dataset.t === quoteObj.theme));
+    state.cardRingBpm = quoteObj.theme === 'deep-sea' ? Math.max(state.liveHr, 108) : 68;
 
-    state.cardRingBpm = quoteObj.theme === 'deep-sea' ? Math.max(state.liveHr, 106) : 68;
+    const revealNow = () => {
+      setAsleep(false);
+      vibrateWatch();
+      spawnBurst(240, 240, themeColor(quoteObj.theme), 22);
+      switchView('card');
+      startCardAutoDismiss();
+    };
 
     if (fromSleep) {
       setAsleep(true);
-      setTimeout(() => {
-        setAsleep(false);
-        vibrateWatch();
-        spawnBurst(240, 240, themeColor(quoteObj.theme), 24);
-        switchView('card');
-      }, 900);
+      setTimeout(revealNow, 850);
     } else {
-      vibrateWatch();
-      spawnBurst(240, 240, themeColor(quoteObj.theme), 18);
-      switchView('card');
+      revealNow();
     }
   }
 
+  function rebuildCardButtons() {
+    const row = document.getElementById('cardCtaRow');
+    row.innerHTML = '';
+    if (state.dualMood) {
+      const happy = document.createElement('button');
+      happy.className = 'card-main-btn happy-pill';
+      happy.textContent = '✨ 很开心';
+      happy.onclick = () => {
+        markCardInteracted();
+        const goldQ = state.quotes.find(q => q.theme === 'gold-editorial' && q.kicker.includes('高光'))
+          || state.quotes.find(q => q.theme === 'gold-editorial');
+        showCard({ ...goldQ, dual: false }, false);
+      };
+
+      const exhale = document.createElement('button');
+      exhale.className = 'card-main-btn';
+      exhale.textContent = '🫂 呼口气';
+      exhale.onclick = () => {
+        markCardInteracted();
+        spawnBurst(240, 345, '#78edc8', 32);
+        openBreathingExercise();
+      };
+      row.append(happy, exhale);
+      return;
+    }
+
+    const ctaLabel = state.theme === 'deep-sea' ? '呼出一口气'
+      : state.theme === 'midnight' ? '准备睡了'
+      : state.theme === 'gold-editorial' ? '下一句' : '收到了';
+
+    const mainBtn = document.createElement('button');
+    mainBtn.className = 'card-main-btn';
+    mainBtn.textContent = ctaLabel;
+    mainBtn.onclick = () => {
+      markCardInteracted();
+      state.missedCard = null;
+      spawnBurst(240, 345, themeColor(state.theme), 28);
+      if (state.theme === 'deep-sea') {
+        openBreathingExercise();
+      } else if (state.theme === 'midnight') {
+        setTimeout(() => setAsleep(true), 360);
+      } else if (state.theme === 'gold-editorial') {
+        cycleCardQuote(1);
+      } else {
+        setTimeout(() => switchView('home'), 340);
+      }
+    };
+
+    const likeBtn = document.createElement('button');
+    likeBtn.className = 'card-icon-btn' + (state.liked ? ' liked' : '');
+    likeBtn.textContent = state.liked ? '♥' : '♡';
+    likeBtn.onclick = () => {
+      markCardInteracted();
+      state.liked = !state.liked;
+      likeBtn.classList.toggle('liked', state.liked);
+      likeBtn.textContent = state.liked ? '♥' : '♡';
+      playTick('tick');
+      if (state.liked) spawnBurst(300, 345, '#ff7c9c', 22);
+    };
+
+    row.append(mainBtn, likeBtn);
+  }
+
   function cycleCardQuote(dir = 1) {
+    markCardInteracted();
     const pool = state.quotes.filter(q => q.theme === state.theme);
     const list = pool.length ? pool : state.quotes;
     state.activeQuoteIndex = (state.activeQuoteIndex + dir + list.length) % list.length;
     const nextQ = list[state.activeQuoteIndex];
+    state.currentCard = nextQ;
     const stage = document.getElementById('cardQuoteStage');
     stage.classList.add('swapping');
     playTick('tick');
     setTimeout(() => {
       document.getElementById('cardKicker').textContent = nextQ.kicker;
-      document.getElementById('cardMainBtn').textContent = nextQ.cta || '收到了';
+      document.getElementById('cardAuthor').textContent = nextQ.author ? `—— ${nextQ.author}` : '';
       stage.innerHTML = nextQ.lines.map(l => `<div class="quote-line">${escapeHtml(l)}</div>`).join('');
       stage.classList.remove('swapping');
       const cv = document.getElementById('view-card');
       cv.classList.remove('revealed');
       requestAnimationFrame(() => cv.classList.add('revealed'));
-    }, 220);
+    }, 200);
   }
 
-  document.getElementById('cardNextBtn').addEventListener('click', () => cycleCardQuote(1));
-  document.getElementById('cardLikeBtn').addEventListener('click', (e) => {
-    state.liked = !state.liked;
-    e.currentTarget.classList.toggle('liked', state.liked);
-    e.currentTarget.textContent = state.liked ? '♥' : '♡';
-    playTick('tick');
-    if (state.liked) spawnBurst(300, 355, '#ff7c9c', 22);
-  });
-
-  document.getElementById('cardMainBtn').addEventListener('click', () => {
-    spawnBurst(240, 355, themeColor(state.theme), 32);
-    playTick('tick');
-    if (state.theme === 'deep-sea') {
-      openBreathingExercise();
-    } else if (state.theme === 'midnight') {
-      setTimeout(() => setAsleep(true), 420);
-    } else if (state.theme === 'gold-editorial') {
-      cycleCardQuote(1);
-    } else {
-      setTimeout(() => switchView('home'), 380);
-    }
-  });
-
-  // ==================== INTERACTIVE BREATHING BALL (15s) ====================
+  // ==================== 15s BREATHING OVERLAY ====================
   let breathTimer = null;
   function openBreathingExercise() {
     const ov = document.getElementById('breathOverlay');
@@ -1490,10 +1361,7 @@
       left--;
       if (left <= 0) {
         pIdx++;
-        if (pIdx >= phases.length) {
-          closeBreathingExercise();
-          return;
-        }
+        if (pIdx >= phases.length) { closeBreathingExercise(); return; }
         left = phases[pIdx].dur;
         applyPhase();
       } else {
@@ -1504,25 +1372,23 @@
   function closeBreathingExercise() {
     clearInterval(breathTimer);
     document.getElementById('breathOverlay').classList.remove('open');
+    state.missedCard = null;
     switchView('home');
   }
   document.getElementById('breathSkip').addEventListener('click', closeBreathingExercise);
 
-  // ==================== SETTINGS, ODOMETER & TICKS ====================
+  // ==================== SETTINGS & TIMEOUT SYNC ====================
   const dialTicks = document.getElementById('dialTicks');
   for (let i = 0; i < 21; i++) {
     const t = document.createElement('div');
     t.className = 'dial-tick';
-    t.style.height = (i % 5 === 0 ? 14 : 8) + 'px';
+    t.style.height = (i % 5 === 0 ? 13 : 7) + 'px';
     dialTicks.appendChild(t);
   }
 
   function updateThreshold(val, dir = 0) {
-    const clamped = Math.max(80, Math.min(130, val));
-    if (clamped === state.hrThreshold && dir !== 0) {
-      playTick('limit');
-      return;
-    }
+    const clamped = Math.max(75, Math.min(140, val));
+    if (clamped === state.hrThreshold && dir !== 0) { playTick('limit'); return; }
     state.hrThreshold = clamped;
     const odo = document.getElementById('watchHrThreshold');
     odo.textContent = clamped;
@@ -1533,16 +1399,35 @@
 
     document.getElementById('studioThreshold').value = clamped;
     document.getElementById('studioThresholdVal').textContent = clamped + ' bpm';
-    document.getElementById('homeToday').textContent = `今日已轻震陪伴 2 次 · 阈值 > ${clamped} bpm`;
+    refreshHomeUi();
 
-    const activeIdx = Math.round(((clamped - 80) / 50) * 20);
+    const activeIdx = Math.round(((clamped - 75) / 65) * 20);
     [...dialTicks.children].forEach((el, idx) => {
       el.classList.toggle('active', idx <= activeIdx);
-      el.style.height = (idx === activeIdx ? 16 : (idx % 5 === 0 ? 13 : 7)) + 'px';
+      el.style.height = (idx === activeIdx ? 14 : (idx % 5 === 0 ? 11 : 6)) + 'px';
     });
     playTick('tick');
     checkHrTrigger();
   }
+
+  function updateTimeoutSec(sec) {
+    state.cardTimeoutSec = sec;
+    document.getElementById('watchTimeoutSub').textContent = sec <= 0 ? '不自动退出（手动关闭）' : `${sec} 秒（超时收入状态栏）`;
+    document.querySelectorAll('.tpill').forEach(b => b.classList.toggle('active', Number(b.dataset.sec) === sec));
+    refreshHomeUi();
+    playTick('tick');
+  }
+
+  document.getElementById('watchTimeoutRow').addEventListener('click', () => {
+    const opts = [5, 10, 15, 30, 0];
+    const next = opts[(opts.indexOf(state.cardTimeoutSec) + 1) % opts.length];
+    updateTimeoutSec(next);
+  });
+  document.getElementById('timeoutPills').addEventListener('click', (e) => {
+    const b = e.target.closest('.tpill');
+    if (b) updateTimeoutSec(Number(b.dataset.sec));
+  });
+  document.getElementById('settingsPreviewBtn').addEventListener('click', () => showCard(state.quotes[0], false));
 
   document.getElementById('hrMinus').addEventListener('click', () => updateThreshold(state.hrThreshold - 2, -1));
   document.getElementById('hrPlus').addEventListener('click', () => updateThreshold(state.hrThreshold + 2, 1));
@@ -1551,24 +1436,19 @@
     updateThreshold(v, v > state.hrThreshold ? 1 : -1);
   });
 
-  // Live HR simulator
   let lastAutoTriggered = false;
   function checkHrTrigger() {
     const badge = document.getElementById('triggerBadge');
     const over = state.liveHr >= state.hrThreshold;
     document.getElementById('homeBpm').textContent = state.liveHr;
     if (over) {
-      badge.textContent = `⚡ 已超过阈值 (${state.hrThreshold} bpm)`;
+      badge.textContent = `⚡ 超过阈值 (${state.hrThreshold} bpm)`;
       badge.style.color = '#ff9c7e';
-      document.getElementById('homeMeta').textContent = '在腕 · 静态心率偏高';
+      document.getElementById('homeMeta').textContent = '在腕 · 静坐心率偏高';
       if (!lastAutoTriggered && state.toggles.anxiety) {
         lastAutoTriggered = true;
-        showCard({
-          theme: 'deep-sea',
-          kicker: `${state.liveHr} bpm · 超过阈值 ${state.hrThreshold}`,
-          cta: '呼出一口气',
-          lines: ['心跳快了一点，', '先松开肩膀，', '慢慢呼一口气。']
-        }, false);
+        const base = state.quotes.find(q => q.theme === 'deep-sea') || state.quotes[0];
+        showCard({ ...base, kicker: `${state.liveHr} bpm · 坐着没动，心跳快了`, dual: true }, false);
       }
     } else {
       lastAutoTriggered = false;
@@ -1583,7 +1463,6 @@
     checkHrTrigger();
   });
 
-  // Spring Toggles
   document.querySelectorAll('.spring-toggle').forEach(el => {
     el.addEventListener('click', () => {
       el.classList.toggle('on');
@@ -1592,7 +1471,6 @@
     });
   });
 
-  // Swatches & Fonts
   document.querySelectorAll('.swatch').forEach(el => {
     el.addEventListener('click', () => {
       document.querySelectorAll('.swatch').forEach(s => s.classList.remove('selected'));
@@ -1615,15 +1493,15 @@
     });
   });
 
-  // ==================== WATCH QUOTES LIBRARY ====================
+  // ==================== WATCH QUOTES ====================
   function renderWatchQuotes() {
     const box = document.getElementById('watchQuoteList');
-    const tagNames = { 'deep-sea': '焦虑 · 深海', 'midnight': '熬夜 · 月光', 'sunset': '疲惫 · 暖金', 'gold-editorial': '自定义 · 黑金' };
+    const tagNames = { 'deep-sea': '深海呼吸', 'midnight': '午夜月光', 'sunset': '落日暖金', 'gold-editorial': '黑金杂志' };
     const filtered = state.filterCat === 'all' ? state.quotes : state.quotes.filter(q => q.theme === state.filterCat);
-    box.innerHTML = filtered.map((q, idx) => `
+    box.innerHTML = filtered.map(q => `
       <div class="w-quote-item" data-idx="${state.quotes.indexOf(q)}">
         <div class="w-quote-text">${escapeHtml(q.lines.join(''))}</div>
-        <span class="w-quote-tag">${tagNames[q.theme] || '自定义'}</span>
+        <span class="w-quote-tag">${escapeHtml(q.author || '自定义')} · ${tagNames[q.theme] || '自定义'}</span>
       </div>
     `).join('');
   }
@@ -1640,10 +1518,10 @@
     const item = e.target.closest('.w-quote-item');
     if (!item) return;
     const q = state.quotes[Number(item.dataset.idx)];
-    if (q) showCard(q, false);
+    if (q) showCard({ ...q, dual: false }, false);
   });
 
-  // ==================== COMPANION STUDIO ACTIONS ====================
+  // ==================== STUDIO ACTIONS ====================
   document.querySelectorAll('.sim-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const t = btn.dataset.sim;
@@ -1655,20 +1533,17 @@
   document.getElementById('pushQuoteBtn').addEventListener('click', () => {
     const raw = document.getElementById('customQuoteInput').value.trim();
     const theme = document.getElementById('customThemeSelect').value;
-    const text = raw || '别急着把今天过完，\n先喝口温水，\n你已经很努力了。';
+    const text = raw || '舞台再大，不上台，\n永远只是观众。';
     const lines = splitToLines(text);
-    const ctaMap = { 'deep-sea': '呼出一口气', 'midnight': '准备睡了', 'sunset': '收到了', 'gold-editorial': '下一句' };
-    const kickerMap = { 'deep-sea': '自定义 · 深海安抚', 'midnight': '自定义 · 深夜守护', 'sunset': '自定义 · 温暖托举', 'gold-editorial': '我的自定义文案' };
-    const newQ = { theme, kicker: kickerMap[theme], cta: ctaMap[theme], lines };
+    const kickerMap = { 'deep-sea': '自定义 · 深海呼吸', 'midnight': '自定义 · 午夜月光', 'sunset': '自定义 · 落日暖金', 'gold-editorial': '我的自定义文案' };
+    const newQ = { theme, kicker: kickerMap[theme], author: '我的记录', dual: false, lines };
     state.quotes.unshift(newQ);
     document.getElementById('customQuoteInput').value = '';
 
-    // Sync pulse wave animation
     const wave = document.getElementById('syncWave');
     wave.classList.remove('pulse');
     void wave.offsetWidth;
     wave.classList.add('pulse');
-
     setTimeout(() => showCard(newQ, false), 260);
   });
 
@@ -1676,6 +1551,7 @@
     state.asleep = val;
     document.getElementById('sleepCurtain').classList.toggle('asleep', val);
     document.getElementById('sleepToggleChip').classList.toggle('on', val);
+    updateStatusPillVisibility();
   }
   document.getElementById('sleepToggleChip').addEventListener('click', () => setAsleep(!state.asleep));
   document.getElementById('sleepCurtain').addEventListener('click', () => setAsleep(false));
@@ -1687,10 +1563,10 @@
   document.getElementById('soundChip').addEventListener('click', (e) => {
     state.soundOn = !state.soundOn;
     e.currentTarget.classList.toggle('on', state.soundOn);
-    e.currentTarget.textContent = state.soundOn ? '🔊 表冠咔哒音效' : '🔇 表冠静音';
+    e.currentTarget.textContent = state.soundOn ? '🔊 表冠咔哒声' : '🔇 表冠静音';
   });
 
-  // ==================== ROTARY CROWN INTERACTION (WHEEL + DRAG + CURVED SCROLLBAR) ====================
+  // ==================== ROTARY CROWN ====================
   const watchScreen = document.getElementById('watchScreen');
   const crownKnurl = document.getElementById('crownKnurl');
   const curvedScroll = document.getElementById('curvedScroll');
@@ -1701,7 +1577,7 @@
     state.crownOffset += deltaY * 0.25;
     crownKnurl.style.backgroundPositionY = state.crownOffset + 'px';
 
-    if (state.view === 'card') {
+    if (state.view === 'card' && !state.dualMood) {
       if (Math.abs(deltaY) >= 24) cycleCardQuote(deltaY > 0 ? 1 : -1);
       return;
     }
@@ -1717,27 +1593,17 @@
         curvedScroll.classList.add('visible');
         clearTimeout(scrollHideTimer);
         scrollHideTimer = setTimeout(() => curvedScroll.classList.remove('visible'), 900);
-        if ((deltaY < 0 && prev <= 0) || (deltaY > 0 && prev >= max - 1)) {
-          playTick('limit');
-        } else {
-          playTick('tick');
-        }
+        playTick(((deltaY < 0 && prev <= 0) || (deltaY > 0 && prev >= max - 1)) ? 'limit' : 'tick');
       }
     } else if (state.view === 'home') {
       updateThreshold(state.hrThreshold + (deltaY > 0 ? -1 : 1), deltaY > 0 ? -1 : 1);
     }
   }
 
-  watchScreen.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    onRotaryDelta(e.deltaY);
-  }, { passive: false });
+  watchScreen.addEventListener('wheel', (e) => { e.preventDefault(); onRotaryDelta(e.deltaY); }, { passive: false });
 
-  // Dragging the physical left crown
   let crownDragging = false, lastCrownY = 0;
-  document.getElementById('crownAssembly').addEventListener('mousedown', (e) => {
-    crownDragging = true; lastCrownY = e.clientY;
-  });
+  document.getElementById('crownAssembly').addEventListener('mousedown', (e) => { crownDragging = true; lastCrownY = e.clientY; });
   window.addEventListener('mousemove', (e) => {
     if (!crownDragging) return;
     const dy = (e.clientY - lastCrownY) * 2.2;
@@ -1746,15 +1612,12 @@
   });
   window.addEventListener('mouseup', () => crownDragging = false);
 
-  // ==================== 60FPS CANVAS FLUID / PARTICLES / HALO ENGINE ====================
+  // ==================== 60FPS CANVAS FX ENGINE ====================
   const canvas = document.getElementById('watchFxCanvas');
   const ctx = canvas.getContext('2d');
-  const stars = Array.from({ length: 48 }, () => ({
-    x: Math.random() * 480,
-    y: Math.random() * 480,
-    r: 0.7 + Math.random() * 1.6,
-    phase: Math.random() * Math.PI * 2,
-    vy: -0.08 - Math.random() * 0.16
+  const stars = Array.from({ length: 46 }, () => ({
+    x: Math.random() * 480, y: Math.random() * 480,
+    r: 0.7 + Math.random() * 1.6, phase: Math.random() * Math.PI * 2, vy: -0.08 - Math.random() * 0.16
   }));
   const bursts = [];
 
@@ -1762,18 +1625,9 @@
     for (let i = 0; i < count; i++) {
       const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
       const spd = 1.4 + Math.random() * 3.8;
-      bursts.push({
-        x, y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 0.6,
-        life: 1,
-        decay: 0.018 + Math.random() * 0.016,
-        r: 1.5 + Math.random() * 2.5,
-        color
-      });
+      bursts.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 0.6, life: 1, decay: 0.018 + Math.random() * 0.016, r: 1.5 + Math.random() * 2.5, color });
     }
   }
-
   function themeColor(t) {
     return ({ 'deep-sea': '#78edc8', 'midnight': '#9fb7ff', 'sunset': '#ffb673', 'gold-editorial': '#e6c98a' })[t] || '#78edc8';
   }
@@ -1781,150 +1635,81 @@
   function renderFrame(now) {
     const t = now * 0.001;
     ctx.clearRect(0, 0, 480, 480);
-
     const activeTheme = state.view === 'card' ? state.theme : 'deep-sea';
 
     if (activeTheme === 'deep-sea') {
-      // Deep abyssal teal + fluid aurora blobs
       ctx.fillStyle = '#041213';
       ctx.fillRect(0, 0, 480, 480);
-
-      const blobs = [
+      [
         { x: 240 + Math.cos(t * 0.45) * 85, y: 180 + Math.sin(t * 0.35) * 65, r: 210, c: 'rgba(56, 206, 178, 0.22)' },
         { x: 220 + Math.sin(t * 0.32) * 95, y: 310 + Math.cos(t * 0.4) * 55, r: 195, c: 'rgba(26, 128, 138, 0.20)' },
-      ];
-      blobs.forEach(b => {
+      ].forEach(b => {
         const g = ctx.createRadialGradient(b.x, b.y, 10, b.x, b.y, b.r);
-        g.addColorStop(0, b.c);
-        g.addColorStop(1, 'rgba(4, 18, 19, 0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 480, 480);
+        g.addColorStop(0, b.c); g.addColorStop(1, 'rgba(4, 18, 19, 0)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 480, 480);
       });
 
-      // Heartbeat-synced calming ring
       const elapsedCard = Math.max(0, (now - state.cardRevealedAt) / 1000);
       const guidedBpm = state.view === 'card'
         ? Math.max(64, state.cardRingBpm - Math.min(1, elapsedCard / 6) * (state.cardRingBpm - 64))
         : state.liveHr;
-      const beatFreq = guidedBpm / 60;
-      const beatWave = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * beatFreq), 2);
+      const beatWave = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * (guidedBpm / 60)), 2);
 
-      // Outer subtle ring
-      ctx.beginPath();
-      ctx.arc(240, 240, 224, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(120, 237, 200, 0.12)';
-      ctx.lineWidth = 4;
-      ctx.stroke();
+      ctx.beginPath(); ctx.arc(240, 240, 224, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(120, 237, 200, 0.12)'; ctx.lineWidth = 4; ctx.stroke();
 
-      // Breathing glow arc
       ctx.beginPath();
       ctx.arc(240, 240, 224, -Math.PI * 0.72 + Math.sin(t * 0.4) * 0.2, Math.PI * 0.36 + Math.sin(t * 0.4) * 0.2);
       ctx.strokeStyle = `rgba(120, 237, 200, ${0.32 + beatWave * 0.55})`;
-      ctx.lineWidth = 4 + beatWave * 3.5;
-      ctx.lineCap = 'round';
-      ctx.shadowColor = '#78edc8';
-      ctx.shadowBlur = 14 + beatWave * 16;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
+      ctx.lineWidth = 4 + beatWave * 3.5; ctx.lineCap = 'round';
+      ctx.shadowColor = '#78edc8'; ctx.shadowBlur = 14 + beatWave * 16; ctx.stroke(); ctx.shadowBlur = 0;
 
-      // Orbiting precision instrument dot on Home view
-      if (state.view === 'home') {
+      if (state.view === 'home' && state.guardianOn) {
         const ang = t * 0.55 - Math.PI / 2;
-        const px = 240 + Math.cos(ang) * 224;
-        const py = 240 + Math.sin(ang) * 224;
         ctx.beginPath();
-        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#c2ffee';
-        ctx.shadowColor = '#78edc8';
-        ctx.shadowBlur = 14;
-        ctx.fill();
-        ctx.shadowBlur = 0;
+        ctx.arc(240 + Math.cos(ang) * 224, 240 + Math.sin(ang) * 224, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#c2ffee'; ctx.shadowColor = '#78edc8'; ctx.shadowBlur = 14; ctx.fill(); ctx.shadowBlur = 0;
       }
     } else if (activeTheme === 'midnight') {
       const bg = ctx.createRadialGradient(240, 140, 20, 240, 240, 270);
-      bg.addColorStop(0, '#16204a');
-      bg.addColorStop(0.55, '#0b1028');
-      bg.addColorStop(1, '#050714');
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, 480, 480);
-
-      // Twinkling drifting stardust
+      bg.addColorStop(0, '#16204a'); bg.addColorStop(0.55, '#0b1028'); bg.addColorStop(1, '#050714');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, 480, 480);
       stars.forEach(s => {
-        s.y += s.vy;
-        if (s.y < 10) { s.y = 470; s.x = Math.random() * 480; }
+        s.y += s.vy; if (s.y < 10) { s.y = 470; s.x = Math.random() * 480; }
         const alpha = 0.22 + 0.55 * (0.5 + 0.5 * Math.sin(t * 1.8 + s.phase));
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(220, 230, 255, ${alpha})`;
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(220, 230, 255, ${alpha})`; ctx.fill();
       });
-
-      // Crescent moon arc drawn smoothly along top-right edge
       const prog = Math.min(1, (now - state.cardRevealedAt) / 1100);
-      ctx.beginPath();
-      ctx.arc(240, 240, 222, -Math.PI * 0.45, -Math.PI * 0.45 + Math.PI * 0.62 * prog);
-      ctx.strokeStyle = 'rgba(255, 226, 175, 0.68)';
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.shadowColor = '#ffd996';
-      ctx.shadowBlur = 18;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
+      ctx.beginPath(); ctx.arc(240, 240, 222, -Math.PI * 0.45, -Math.PI * 0.45 + Math.PI * 0.62 * prog);
+      ctx.strokeStyle = 'rgba(255, 226, 175, 0.68)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.shadowColor = '#ffd996'; ctx.shadowBlur = 18; ctx.stroke(); ctx.shadowBlur = 0;
     } else if (activeTheme === 'sunset') {
-      ctx.fillStyle = '#140c08';
-      ctx.fillRect(0, 0, 480, 480);
-
+      ctx.fillStyle = '#140c08'; ctx.fillRect(0, 0, 480, 480);
       const waveY = 390 + Math.sin(t * 0.7) * 26;
       const g1 = ctx.createRadialGradient(240 + Math.cos(t * 0.4) * 50, waveY, 20, 240, 350, 290);
-      g1.addColorStop(0, 'rgba(255, 160, 82, 0.42)');
-      g1.addColorStop(0.5, 'rgba(182, 88, 38, 0.22)');
-      g1.addColorStop(1, 'rgba(20, 12, 8, 0)');
-      ctx.fillStyle = g1;
-      ctx.fillRect(0, 0, 480, 480);
-
-      ctx.beginPath();
-      ctx.arc(240, 240, 223, Math.PI * 0.14, Math.PI * 0.86);
-      ctx.strokeStyle = `rgba(255, 186, 120, ${0.35 + 0.2 * Math.sin(t * 1.4)})`;
-      ctx.lineWidth = 3.5;
-      ctx.lineCap = 'round';
-      ctx.stroke();
+      g1.addColorStop(0, 'rgba(255, 160, 82, 0.42)'); g1.addColorStop(0.5, 'rgba(182, 88, 38, 0.22)'); g1.addColorStop(1, 'rgba(20, 12, 8, 0)');
+      ctx.fillStyle = g1; ctx.fillRect(0, 0, 480, 480);
+      ctx.beginPath(); ctx.arc(240, 240, 223, Math.PI * 0.14, Math.PI * 0.86);
+      ctx.strokeStyle = `rgba(255, 186, 120, ${0.35 + 0.2 * Math.sin(t * 1.4)})`; ctx.lineWidth = 3.5; ctx.lineCap = 'round'; ctx.stroke();
     } else if (activeTheme === 'gold-editorial') {
-      ctx.fillStyle = '#070707';
-      ctx.fillRect(0, 0, 480, 480);
-
+      ctx.fillStyle = '#070707'; ctx.fillRect(0, 0, 480, 480);
       const g = ctx.createRadialGradient(240, 240, 30, 240, 240, 230);
-      g.addColorStop(0, 'rgba(230, 201, 138, 0.09)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 480, 480);
-
-      // Precision thin gold double arcs
+      g.addColorStop(0, 'rgba(230, 201, 138, 0.09)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 480, 480);
       const sweep = Math.min(1, (now - state.cardRevealedAt) / 900);
-      ctx.strokeStyle = 'rgba(230, 201, 138, 0.48)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(240, 240, 212, -Math.PI * 0.82, -Math.PI * 0.82 + Math.PI * 0.64 * sweep);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(240, 240, 212, Math.PI * 0.18, Math.PI * 0.18 + Math.PI * 0.64 * sweep);
-      ctx.stroke();
+      ctx.strokeStyle = 'rgba(230, 201, 138, 0.48)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(240, 240, 212, -Math.PI * 0.82, -Math.PI * 0.82 + Math.PI * 0.64 * sweep); ctx.stroke();
+      ctx.beginPath(); ctx.arc(240, 240, 212, Math.PI * 0.18, Math.PI * 0.18 + Math.PI * 0.64 * sweep); ctx.stroke();
     }
 
-    // Burst micro-particles
     for (let i = bursts.length - 1; i >= 0; i--) {
       const p = bursts[i];
-      p.x += p.vx; p.y += p.vy;
-      p.vx *= 0.96; p.vy *= 0.96;
-      p.life -= p.decay;
+      p.x += p.vx; p.y += p.vy; p.vx *= 0.96; p.vy *= 0.96; p.life -= p.decay;
       if (p.life <= 0) { bursts.splice(i, 1); continue; }
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
-      ctx.fillStyle = p.color;
-      ctx.globalAlpha = Math.max(0, p.life);
-      ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+      ctx.fillStyle = p.color; ctx.globalAlpha = Math.max(0, p.life); ctx.fill(); ctx.globalAlpha = 1;
     }
-
     requestAnimationFrame(renderFrame);
   }
 
@@ -1941,8 +1726,9 @@
     return parts.slice(0, 4);
   }
 
-  // Init
   updateThreshold(100, 0);
+  updateTimeoutSec(10);
+  refreshHomeUi();
   renderWatchQuotes();
   requestAnimationFrame(renderFrame);
 })();

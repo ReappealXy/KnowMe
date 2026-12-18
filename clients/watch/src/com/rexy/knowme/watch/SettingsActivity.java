@@ -29,6 +29,7 @@ import android.widget.TextView;
  * - HR threshold precision dial, Card stay duration (default 10s), Guard mode, Toggles & Permissions
  */
 public final class SettingsActivity extends Activity {
+    private WatchPalette palette;
     private AmbientBackdropView backdrop;
     private ScrollView scroll;
     private WatchChrome.CurvedScrollbarView scrollbar;
@@ -43,40 +44,43 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        buildPage();
+    }
+
+    private void buildPage() {
+        palette = WatchStore.appPalette(this);
         Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
         scale = Math.min(bounds.width(), bounds.height()) / 480f;
 
         FrameLayout root = new FrameLayout(this);
         backdrop = new AmbientBackdropView(this);
-        backdrop.configure(WatchStore.THEME_DEEP_SEA, false, 64);
+        backdrop.configure(palette.id, false, 64);
         root.addView(backdrop, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(false);
+        scroll = new WatchChrome.RoundList(this, scale);
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(px(58), px(78), px(58), px(92));
 
         TextView title = new TextView(this);
         title.setText("知我设置");
         title.setTextColor(Color.WHITE);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * scale);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        content.addView(title);
-        content.addView(spacer(14));
+        title.setGravity(Gravity.CENTER);
+        content.addView(title, -2, -2);
+        content.addView(spacer(8));
 
         // ---- Unified Sub-Entries moved out of Home ----
-        addNavRow(content, "样式与字体", "四套皮肤 · 三种字体 · 震感体验",
+        addNavRow(content, "主题与字体", "全局主题 · 字体 · 震感体验",
             () -> startActivity(new Intent(this, StyleActivity.class)));
 
         addNavRow(content, "我的文案库", "查看名家原句 · 添加自定义短句",
             () -> startActivity(new Intent(this, QuotesActivity.class)));
 
-        addNavRow(content, "立即预览卡片", "体验当前皮肤与脉搏注脚动效", this::openPreviewCard);
+        addNavRow(content, "立即预览卡片", "体验当前主题与脉搏注脚动效", this::openPreviewCard);
 
         content.addView(spacer(6));
 
@@ -106,7 +110,7 @@ public final class SettingsActivity extends Activity {
         addToggleRow(content, "静坐心率异动", "静止超阈值时弹卡",
             WatchStore.anxietyEnabled(this), v -> WatchStore.setAnxietyEnabled(this, v));
 
-        addToggleRow(content, "深夜未睡守护", "作息线后活跃时提醒",
+        addToggleRow(content, "深夜未睡守护", "夜间亮屏时提醒一次",
             WatchStore.lateNightEnabled(this), v -> WatchStore.setLateNightEnabled(this, v));
 
         bedtimeValueView = addCycleRow(content, "深夜提醒时间", "", () -> {
@@ -127,23 +131,19 @@ public final class SettingsActivity extends Activity {
             refreshValues();
         });
 
-        addToggleRow(content, "表冠刻度震感", "旋动表冠微震反馈",
+        addToggleRow(content, "表冠刻度震感", "开启后跟随系统触感",
             WatchStore.crownHapticEnabled(this), v -> WatchStore.setCrownHapticEnabled(this, v));
 
         fsiStatusView = addCycleRow(content, "息屏全屏弹窗权限", "", this::openFsiSettings);
 
         content.addView(spacer(10));
         WatchChrome.GlassButton backBtn = new WatchChrome.GlassButton(
-            this, scale, "返回首页", 0x20ffffff, 0x0affffff, 0x33ffffff, 0xffe4f5f1, 19);
-        backBtn.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, px(46)));
+            this, scale, "返回首页", palette.tint(0x35), palette.tint(0x14), palette.tint(0x66), palette.body, 23);
+        backBtn.setLayoutParams(new LinearLayout.LayoutParams(px(192), px(64)));
         backBtn.setOnClickListener(v -> finish());
         content.addView(backBtn);
 
-        scroll.addView(content, new ScrollView.LayoutParams(
-            ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        root.addView(scroll, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        WatchChrome.attachRoundList(root, scroll, content, scale);
 
         scrollbar = new WatchChrome.CurvedScrollbarView(this, scale);
         root.addView(scrollbar, new FrameLayout.LayoutParams(
@@ -161,14 +161,12 @@ public final class SettingsActivity extends Activity {
 
     private void openPreviewCard() {
         String theme = WatchStore.resolveTheme(this, WatchStore.THEME_DEEP_SEA);
-        WatchStore.Quote q = WatchStore.pickQuoteForTheme(this, theme);
-        boolean dual = WatchStore.THEME_DEEP_SEA.equals(theme);
-        String kicker = dual ? "108 bpm · 你坐着没动，心跳却快了" : "知我 · " + WatchStore.themeName(theme);
-        CardNotifier.showCard(this, theme, kicker, q.id, q.text, q.author, dual ? 108 : 72, dual, false);
+        CardNotifier.preview(this, theme, WatchStore.THEME_DEEP_SEA.equals(theme), false);
     }
 
     private void addNavRow(LinearLayout parent, String title, String sub, Runnable onClick) {
-        LinearLayout card = cardContainer(0x3678edc8);
+        LinearLayout card = cardContainer(palette.tint(0x36));
+        card.setPadding(px(22), px(12), px(22), px(12));
         card.setClickable(true);
         card.setOnClickListener(v -> {
             WatchChrome.tickHaptic(v, false);
@@ -177,14 +175,14 @@ public final class SettingsActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(title + "  ›");
         t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 19 * scale);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22 * scale);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(t);
 
         TextView s = new TextView(this);
         s.setText(sub);
-        s.setTextColor(WatchChrome.SUB);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_PX, 14 * scale);
+        s.setTextColor(palette.muted);
+        s.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * scale);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         sp.topMargin = px(3);
@@ -195,10 +193,10 @@ public final class SettingsActivity extends Activity {
     }
 
     private LinearLayout buildHrDialCard() {
-        LinearLayout card = cardContainer(0x4078edc8);
+        LinearLayout card = cardContainer(palette.tint(0x40));
         TextView hdr = new TextView(this);
         hdr.setText("静态心率弹窗阈值");
-        hdr.setTextColor(0xffbfe3dc);
+        hdr.setTextColor(palette.body);
         hdr.setTextSize(TypedValue.COMPLEX_UNIT_PX, 17 * scale);
         hdr.setGravity(Gravity.CENTER);
         card.addView(hdr);
@@ -212,20 +210,20 @@ public final class SettingsActivity extends Activity {
         card.addView(row, rp);
 
         WatchChrome.GlassButton minus = new WatchChrome.GlassButton(
-            this, scale, "−", 0x1effffff, 0x0cffffff, 0x38ffffff, WatchChrome.MINT, 26);
+            this, scale, "−", 0x1effffff, 0x0cffffff, 0x38ffffff, palette.accent, 26);
         minus.setLayoutParams(new LinearLayout.LayoutParams(px(44), px(44)));
         minus.setOnClickListener(v -> adjustHr(-2));
         row.addView(minus);
 
         hrNumberView = new TextView(this);
-        hrNumberView.setTextColor(WatchChrome.MINT);
+        hrNumberView.setTextColor(palette.accent);
         hrNumberView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 36 * scale);
         hrNumberView.setTypeface(Typeface.DEFAULT_BOLD);
         hrNumberView.setGravity(Gravity.CENTER);
         row.addView(hrNumberView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         WatchChrome.GlassButton plus = new WatchChrome.GlassButton(
-            this, scale, "+", 0x1effffff, 0x0cffffff, 0x38ffffff, WatchChrome.MINT, 24);
+            this, scale, "+", 0x1effffff, 0x0cffffff, 0x38ffffff, palette.accent, 24);
         plus.setLayoutParams(new LinearLayout.LayoutParams(px(44), px(44)));
         plus.setOnClickListener(v -> adjustHr(2));
         row.addView(plus);
@@ -267,14 +265,14 @@ public final class SettingsActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18 * scale);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22 * scale);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         texts.addView(t);
 
         TextView s = new TextView(this);
         s.setText(sub);
-        s.setTextColor(WatchChrome.SUB);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13 * scale);
+        s.setTextColor(palette.muted);
+        s.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * scale);
         texts.addView(s);
 
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -303,14 +301,14 @@ public final class SettingsActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18 * scale);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22 * scale);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(t);
 
         TextView sub = new TextView(this);
         sub.setText(initialSub);
-        sub.setTextColor(WatchChrome.MINT);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * scale);
+        sub.setTextColor(palette.accent);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_PX, 17 * scale);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         sp.topMargin = px(4);
@@ -342,7 +340,7 @@ public final class SettingsActivity extends Activity {
         NotificationManager nm = getSystemService(NotificationManager.class);
         boolean fsi = Build.VERSION.SDK_INT < 34 || (nm != null && nm.canUseFullScreenIntent());
         fsiStatusView.setText(fsi ? "已允许（息屏可直接弹卡）" : "未开启 · 点此开启");
-        fsiStatusView.setTextColor(fsi ? WatchChrome.MINT : WatchChrome.WARN);
+        fsiStatusView.setTextColor(fsi ? palette.accent : WatchChrome.WARN);
     }
 
     private LinearLayout cardContainer(int strokeColor) {
@@ -350,11 +348,11 @@ public final class SettingsActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(22 * scale);
-        bg.setColor(0xc8102424);
+        bg.setColor(palette.panel());
         bg.setStroke(px(1), strokeColor);
         box.setBackground(bg);
         int pad = px(14);
-        box.setPadding(pad, pad, pad, pad);
+        box.setPadding(px(22), pad, px(22), pad);
         box.setLayoutParams(new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         return box;
@@ -373,6 +371,11 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (palette != WatchStore.appPalette(this)) {
+            int y = scroll.getScrollY();
+            buildPage();
+            scroll.post(() -> scroll.scrollTo(0, y));
+        }
         if (scroll != null) scroll.requestFocus();
         backdrop.startMotion();
         refreshValues();

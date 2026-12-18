@@ -77,6 +77,7 @@ final class AmbientBackdropView extends View {
     private Object sunsetShader;
 
     private String theme = WatchStore.THEME_DEEP_SEA;
+    private WatchPalette palette = WatchPalette.forTheme(theme);
     private boolean homeMode = true;
     private float startBpm = 72f;
     private float elapsedSec = 0f;
@@ -107,10 +108,12 @@ final class AmbientBackdropView extends View {
     }
 
     void configure(String theme, boolean homeMode, float startBpm) {
-        this.theme = theme != null ? theme : WatchStore.THEME_DEEP_SEA;
+        WatchPalette next = WatchPalette.forTheme(theme);
+        if (palette != next || this.homeMode != homeMode) revealSec = elapsedSec;
+        palette = next;
+        this.theme = palette.id;
         this.homeMode = homeMode;
         this.startBpm = startBpm > 30f ? startBpm : 72f;
-        this.revealSec = elapsedSec;
         invalidate();
     }
 
@@ -178,19 +181,20 @@ final class AmbientBackdropView extends View {
         if (w <= 0 || h <= 0) return;
         float scale = Math.min(w, h) / 480f;
         float cx = w / 2f, cy = h / 2f;
-        float r = 223f * scale;
+        float r = RoundScreen.RING_RADIUS * scale;
         arcRect.set(cx - r, cy - r, cx + r, cy + r);
         float sinceReveal = Math.max(0f, elapsedSec - revealSec);
 
         if (WatchStore.THEME_DEEP_SEA.equals(theme)) {
-            drawDeepSea(canvas, w, h, cx, cy, r, scale, sinceReveal);
+            drawDeepSea(canvas, w, h, cx, cy, scale);
         } else if (WatchStore.THEME_MIDNIGHT.equals(theme)) {
-            drawMidnight(canvas, w, h, cx, cy, scale, sinceReveal);
+            drawMidnight(canvas, w, h, cx, cy, scale);
         } else if (WatchStore.THEME_SUNSET.equals(theme)) {
             drawSunset(canvas, w, h, scale);
         } else {
             drawGoldEditorial(canvas, w, h, cx, cy, scale, sinceReveal);
         }
+        drawPulse(canvas, cx, cy, r, scale, sinceReveal);
 
         // Draw burst micro-particles on top of backdrop
         for (Burst b : bursts) {
@@ -200,7 +204,7 @@ final class AmbientBackdropView extends View {
         }
     }
 
-    private void drawDeepSea(Canvas c, int w, int h, float cx, float cy, float r, float scale, float sinceReveal) {
+    private void drawDeepSea(Canvas c, int w, int h, float cx, float cy, float scale) {
         if (Build.VERSION.SDK_INT >= 33 && deepShader != null) {
             Api33.applyUniforms(deepShader, w, h, elapsedSec);
             bgPaint.setShader((Shader) deepShader);
@@ -216,6 +220,9 @@ final class AmbientBackdropView extends View {
             bgPaint.setShader(null);
         }
 
+    }
+
+    private void drawPulse(Canvas c, float cx, float cy, float r, float scale, float sinceReveal) {
         // Heartbeat-guided calming ring: eases from startBpm down to 64 bpm over 6 seconds
         float guidedBpm = homeMode
             ? startBpm
@@ -223,12 +230,12 @@ final class AmbientBackdropView extends View {
         float freq = guidedBpm / 60f;
         float beat = (float) Math.pow(0.5 + 0.5 * Math.sin(elapsedSec * Math.PI * 2.0 * freq), 2.0);
 
-        ringPaint.setColor(0x2278edc8);
+        ringPaint.setColor(palette.tint(0x22));
         ringPaint.setStrokeWidth(4.5f * scale);
         c.drawCircle(cx, cy, r, ringPaint);
 
         int alpha = Math.round((0.36f + beat * 0.56f) * 255);
-        ringPaint.setColor(Color.argb(alpha, 120, 237, 200));
+        ringPaint.setColor(palette.tint(alpha));
         ringPaint.setStrokeWidth((4.5f + beat * 3.5f) * scale);
         float shift = (float) Math.sin(elapsedSec * 0.4) * 14f;
         c.drawArc(arcRect, -128f + shift, 196f, false, ringPaint);
@@ -237,14 +244,14 @@ final class AmbientBackdropView extends View {
             double ang = elapsedSec * 0.55 - Math.PI / 2.0;
             float px = cx + (float) Math.cos(ang) * r;
             float py = cy + (float) Math.sin(ang) * r;
-            dotPaint.setColor(0x5578edc8);
+            dotPaint.setColor(palette.tint(0x55));
             c.drawCircle(px, py, 10f * scale, dotPaint);
-            dotPaint.setColor(0xffd2fff0);
+            dotPaint.setColor(palette.body);
             c.drawCircle(px, py, 4.5f * scale, dotPaint);
         }
     }
 
-    private void drawMidnight(Canvas c, int w, int h, float cx, float cy, float scale, float sinceReveal) {
+    private void drawMidnight(Canvas c, int w, int h, float cx, float cy, float scale) {
         bgPaint.setShader(new RadialGradient(cx, cy * 0.62f, 270f * scale,
             0xff18224e, 0xff050816, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, bgPaint);
@@ -256,10 +263,6 @@ final class AmbientBackdropView extends View {
             c.drawCircle(s.x * w, s.y * h, s.r * scale, dotPaint);
         }
 
-        float prog = Math.min(1f, sinceReveal / 1.1f);
-        ringPaint.setColor(0xbbffe0a6);
-        ringPaint.setStrokeWidth(4.5f * scale);
-        c.drawArc(arcRect, -82f, 114f * prog, false, ringPaint);
     }
 
     private void drawSunset(Canvas c, int w, int h, float scale) {
@@ -276,10 +279,6 @@ final class AmbientBackdropView extends View {
             c.drawRect(0, 0, w, h, bgPaint);
             bgPaint.setShader(null);
         }
-        float glow = 0.36f + 0.22f * (float) Math.sin(elapsedSec * 1.3f);
-        ringPaint.setColor(Color.argb(Math.round(glow * 255), 255, 186, 120));
-        ringPaint.setStrokeWidth(4f * scale);
-        c.drawArc(arcRect, 24f, 132f, false, ringPaint);
     }
 
     private void drawGoldEditorial(Canvas c, int w, int h, float cx, float cy, float scale, float sinceReveal) {
@@ -290,7 +289,7 @@ final class AmbientBackdropView extends View {
         bgPaint.setShader(null);
 
         float prog = Math.min(1f, sinceReveal / 0.9f);
-        float innerR = 210f * scale;
+        float innerR = RoundScreen.GOLD_RADIUS * scale;
         RectF inner = new RectF(cx - innerR, cy - innerR, cx + innerR, cy + innerR);
         ringPaint.setColor(0x88e6c98a);
         ringPaint.setStrokeWidth(1.8f * scale);

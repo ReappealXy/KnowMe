@@ -22,6 +22,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -41,11 +42,13 @@ public final class CardActivity extends Activity {
     static final String EXTRA_AUTHOR = "author";
     static final String EXTRA_BPM = "bpm";
     static final String EXTRA_DUAL_MOOD = "dual_mood";
-    static final String EXTRA_FROM_BG = "from_bg";
+    static final String EXTRA_FLOW = "card_flow";
+    static final String EXTRA_SCENE = "scene";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private AmbientBackdropView backdrop;
     private TextView kickerView;
+    private ScrollView reading;
     private LinearLayout quoteLinesBox;
     private TextView authorView;
     private LinearLayout actionRow;
@@ -56,7 +59,9 @@ public final class CardActivity extends Activity {
     private TextView breathSec;
 
     private float scale;
-    private String currentTheme;
+    private WatchPalette palette;
+    private String scene;
+    private CardFlow flow;
     private String currentKicker;
     private String currentQuoteId;
     private String currentQuoteText;
@@ -77,19 +82,25 @@ public final class CardActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
-        scale = Math.min(bounds.width(), bounds.height()) / 480f;
+        int diameter = Math.min(bounds.width(), bounds.height());
+        scale = diameter / 480f;
 
-        currentTheme = getIntent().getStringExtra(EXTRA_THEME);
-        if (currentTheme == null) currentTheme = WatchStore.THEME_DEEP_SEA;
+        scene = getIntent().getStringExtra(EXTRA_SCENE);
+        if (scene == null) scene = getIntent().getStringExtra(EXTRA_THEME);
+        if (scene == null) scene = WatchStore.THEME_DEEP_SEA;
+        // An unread notification may have been created before a global theme change.
+        palette = WatchPalette.forTheme(WatchStore.resolveTheme(this, scene));
+        String source = getIntent().getStringExtra(EXTRA_FLOW);
+        flow = source == null ? CardFlow.PREVIEW : CardFlow.valueOf(source);
         currentKicker = getIntent().getStringExtra(EXTRA_KICKER);
         if (currentKicker == null || currentKicker.isEmpty()) {
-            currentKicker = "知我 · " + WatchStore.themeName(currentTheme);
+            currentKicker = "知我 · " + WatchStore.themeName(palette.id);
         }
         currentQuoteId = getIntent().getStringExtra(EXTRA_QUOTE_ID);
         currentQuoteText = getIntent().getStringExtra(EXTRA_QUOTE);
         currentAuthor = getIntent().getStringExtra(EXTRA_AUTHOR);
         if (currentQuoteText == null || currentQuoteText.isEmpty()) {
-            WatchStore.Quote q = WatchStore.pickQuoteForTheme(this, currentTheme);
+            WatchStore.Quote q = WatchStore.peekQuoteForTheme(this, scene);
             currentQuoteText = q.text;
             currentAuthor = q.author;
             currentQuoteId = q.id;
@@ -98,29 +109,48 @@ public final class CardActivity extends Activity {
         triggerBpm = getIntent().getIntExtra(EXTRA_BPM, 72);
         dualMood = getIntent().getBooleanExtra(EXTRA_DUAL_MOOD, false);
 
-        rebuildThemePool(currentTheme);
+        rebuildThemePool(scene);
 
         FrameLayout root = new FrameLayout(this);
         backdrop = new AmbientBackdropView(this);
-        backdrop.configure(currentTheme, false, triggerBpm > 0 ? triggerBpm : 72);
+        backdrop.configure(palette.id, false, triggerBpm > 0 ? triggerBpm : 72);
         root.addView(backdrop, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Strict circular safe-zone container (avoids any edge/arc clipping on 480x480)
+        // Keep the whole interactive surface inside the chord at its top and bottom.
+        // Only the background and decorative particles extend to the round bezel.
+        int panelHeight = px(RoundScreen.CARD_HEIGHT);
+        int panelWidth = RoundScreen.safeWidth(diameter, panelHeight);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER);
-        content.setPadding(px(62), px(62), px(62), px(58));
+        reading = new ScrollView(this);
+        reading.setFillViewport(true);
+        reading.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        reading.setVerticalScrollBarEnabled(true);
+        reading.setScrollBarSize(px(3));
+        reading.setVerticalFadingEdgeEnabled(true);
+        reading.setFadingEdgeLength(px(16));
+        reading.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) markInteracted();
+            return false;
+        });
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        copy.setGravity(Gravity.CENTER);
+        copy.setPadding(px(4), px(3), px(4), px(3));
+        reading.addView(copy, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        content.addView(reading, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         kickerView = new TextView(this);
         kickerView.setText(currentKicker);
         kickerView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * scale);
         kickerView.setGravity(Gravity.CENTER);
-        kickerView.setSingleLine(true);
-        kickerView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        kickerView.setMaxWidth(px(300));
+        kickerView.setMaxWidth(panelWidth - px(16));
         kickerView.setPadding(px(14), px(5), px(14), px(5));
-        content.addView(kickerView, new LinearLayout.LayoutParams(
+        copy.addView(kickerView, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         quoteLinesBox = new LinearLayout(this);
@@ -128,9 +158,9 @@ public final class CardActivity extends Activity {
         quoteLinesBox.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        qlp.topMargin = px(16);
-        qlp.bottomMargin = px(8);
-        content.addView(quoteLinesBox, qlp);
+        qlp.topMargin = px(8);
+        qlp.bottomMargin = px(5);
+        copy.addView(quoteLinesBox, qlp);
 
         authorView = new TextView(this);
         authorView.setTextColor(0x99ffffff);
@@ -138,13 +168,16 @@ public final class CardActivity extends Activity {
         authorView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        alp.bottomMargin = px(18);
-        content.addView(authorView, alp);
+        copy.addView(authorView, alp);
 
         actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
         actionRow.setGravity(Gravity.CENTER);
-        content.addView(actionRow);
+        actionRow.setPadding(px(4), px(3), px(4), px(3));
+        LinearLayout.LayoutParams actions = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        actions.topMargin = px(6);
+        content.addView(actionRow, actions);
 
         footHint = new TextView(this);
         footHint.setTextColor(0x66ffffff);
@@ -152,19 +185,20 @@ public final class CardActivity extends Activity {
         footHint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = px(12);
+        hlp.topMargin = px(6);
+        hlp.bottomMargin = px(4);
         content.addView(footHint, hlp);
 
-        root.addView(content, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(content, new FrameLayout.LayoutParams(panelWidth, panelHeight, Gravity.CENTER));
 
-        buildBreathingOverlay(root);
+        int breathHeight = px(320);
+        buildBreathingOverlay(root, RoundScreen.safeWidth(diameter, breathHeight), breathHeight);
 
         setContentView(root);
         root.post(() -> {
             WindowInsetsController bars = root.getWindowInsetsController();
             if (bars != null) bars.hide(WindowInsets.Type.systemBars());
-            backdrop.burst(0.5f, 0.5f, themeAccent(currentTheme), 18);
+            backdrop.burst(0.5f, 0.5f, palette.accent, 18);
         });
 
         applyThemeStyling();
@@ -199,7 +233,7 @@ public final class CardActivity extends Activity {
                 dismissToStatusBar();
                 return;
             }
-            footHint.setText(autoCloseRemain + "s 后收入状态栏");
+            footHint.setText(autoCloseRemain + (flow.keepUnread() ? "s 后收入状态栏" : "s 后关闭"));
             autoCloseRemain--;
             handler.postDelayed(this, 1000L);
         }
@@ -207,16 +241,18 @@ public final class CardActivity extends Activity {
 
     private void dismissToStatusBar() {
         handler.removeCallbacksAndMessages(null);
-        // Keep the unread card quietly in status bar so the user can still view it later
-        CardNotifier.keepInStatusBar(
-            this, currentTheme, currentKicker, currentQuoteId,
-            currentQuoteText, currentAuthor, triggerBpm, dualMood);
+        if (flow.keepUnread()) CardNotifier.keepInStatusBar(this, getIntent());
+        else if (flow == CardFlow.DEMO) clearOwnNotification();
         finishAndRemoveTask();
     }
 
     private void updateDefaultFootHint() {
         if (footHint == null) return;
-        footHint.setText(dualMood ? "告诉我此刻心情" : "旋表冠切句");
+        if (WatchChrome.scrollMax(reading) > 0) {
+            footHint.setText(dualMood ? "上下滚动阅读" : "滚动阅读 · 到底切句");
+        } else {
+            footHint.setText(dualMood ? "告诉我此刻心情" : "旋表冠切句");
+        }
     }
 
     private void rebuildThemePool(String theme) {
@@ -232,15 +268,15 @@ public final class CardActivity extends Activity {
     private void applyThemeStyling() {
         GradientDrawable pill = new GradientDrawable();
         pill.setCornerRadius(28 * scale);
-        if (WatchStore.THEME_MIDNIGHT.equals(currentTheme)) {
+        if (WatchStore.THEME_MIDNIGHT.equals(palette.id)) {
             pill.setColor(0x267891e6);
             pill.setStroke(px(1), 0x559fb7ff);
             kickerView.setTextColor(0xffc6d5ff);
-        } else if (WatchStore.THEME_SUNSET.equals(currentTheme)) {
+        } else if (WatchStore.THEME_SUNSET.equals(palette.id)) {
             pill.setColor(0x26ffa050);
             pill.setStroke(px(1), 0x55ffb673);
             kickerView.setTextColor(0xffffd6ad);
-        } else if (WatchStore.THEME_GOLD.equals(currentTheme)) {
+        } else if (WatchStore.THEME_GOLD.equals(palette.id)) {
             pill.setColor(0x1ce6c98a);
             pill.setStroke(px(1), 0x66e6c98a);
             kickerView.setTextColor(0xfff0d9a3);
@@ -257,7 +293,8 @@ public final class CardActivity extends Activity {
         currentAuthor = author != null ? author : "";
         quoteLinesBox.removeAllViews();
 
-        String[] lines = text.split("\n");
+        // Preserve line breaks, but cap the number of animating children for pasted text.
+        String[] lines = text.split("\n", 6);
         int totalChars = text.replace("\n", "").length();
         float fontPx = totalChars <= 16 ? 29f : (totalChars <= 26 ? 25f : 22f);
 
@@ -270,10 +307,11 @@ public final class CardActivity extends Activity {
             tv.setGravity(Gravity.CENTER);
             tv.setLineSpacing(px(5), 1f);
             tv.setAlpha(0f);
-            tv.setTranslationY(20f * scale);
+            tv.setTranslationY(5f * scale);
             tv.setScaleX(0.95f);
             tv.setScaleY(0.95f);
-            quoteLinesBox.addView(tv);
+            quoteLinesBox.addView(tv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             tv.animate()
                 .alpha(1f)
                 .translationY(0f)
@@ -291,46 +329,52 @@ public final class CardActivity extends Activity {
             authorView.setVisibility(View.VISIBLE);
             authorView.setText("—— " + currentAuthor);
         }
+        reading.scrollTo(0, 0);
+        reading.post(() -> {
+            if (userInteracted || WatchStore.cardTimeoutSeconds(this) <= 0) updateDefaultFootHint();
+        });
     }
 
     private void rebuildActionButtons() {
         actionRow.removeAllViews();
         if (dualMood) {
             WatchChrome.GlassButton happyBtn = new WatchChrome.GlassButton(
-                this, scale, "✨ 很开心", 0x33e6c98a, 0x1ae6c98a, 0x99e6c98a, 0xfff7e6bc, 19);
-            happyBtn.setPadding(px(18), px(10), px(18), px(10));
+                this, scale, "✨ 很开心", palette.tint(0x33), palette.tint(0x1a), palette.tint(0x99), palette.body, 19);
+            happyBtn.setPadding(px(6), px(12), px(6), px(12));
             happyBtn.setOnClickListener(v -> {
                 markInteracted();
                 switchToHappyBranch();
             });
 
             WatchChrome.GlassButton tiredBtn = new WatchChrome.GlassButton(
-                this, scale, "🫂 呼口气", 0xff8df4d4, 0xff54d8b1, 0x66ffffff, 0xff051513, 19);
-            tiredBtn.setPadding(px(18), px(10), px(18), px(10));
+                this, scale, "🫂 呼口气", palette.light, palette.strong, 0x66ffffff, palette.surface, 19);
+            tiredBtn.setPadding(px(6), px(12), px(6), px(12));
             tiredBtn.setOnClickListener(v -> {
                 markInteracted();
-                backdrop.burst(0.5f, 0.72f, 0xff78edc8, 32);
+                backdrop.burst(0.5f, 0.72f, palette.accent, 32);
                 openBreathingOrb();
             });
 
-            actionRow.addView(happyBtn);
+            actionRow.addView(happyBtn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             View gap = new View(this);
             gap.setLayoutParams(new LinearLayout.LayoutParams(px(10), 1));
             actionRow.addView(gap);
-            actionRow.addView(tiredBtn);
+            actionRow.addView(tiredBtn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             return;
         }
 
-        String mainLabel = WatchStore.THEME_DEEP_SEA.equals(currentTheme) ? "呼出一口气"
-            : WatchStore.THEME_MIDNIGHT.equals(currentTheme) ? "准备睡了"
-            : WatchStore.THEME_GOLD.equals(currentTheme) ? "下一句" : "收到了";
+        String mainLabel = WatchStore.THEME_DEEP_SEA.equals(scene) ? "呼出一口气"
+            : WatchStore.THEME_MIDNIGHT.equals(scene) ? "准备睡了"
+            : WatchStore.THEME_GOLD.equals(scene) ? "下一句" : "收到了";
 
         int f1 = 0xff8cf3d3, f2 = 0xff5adcb5, st = 0x55ffffff, tc = 0xff051513;
-        if (WatchStore.THEME_MIDNIGHT.equals(currentTheme)) {
+        if (WatchStore.THEME_MIDNIGHT.equals(palette.id)) {
             f1 = 0x448ca5f5; f2 = 0x266278c9; st = 0x88b4c9ff; tc = 0xffeef3ff;
-        } else if (WatchStore.THEME_SUNSET.equals(currentTheme)) {
+        } else if (WatchStore.THEME_SUNSET.equals(palette.id)) {
             f1 = 0xffdb8849; f2 = 0xffb8612b; st = 0x55ffd0a3; tc = 0xfffff6ee;
-        } else if (WatchStore.THEME_GOLD.equals(currentTheme)) {
+        } else if (WatchStore.THEME_GOLD.equals(palette.id)) {
             f1 = 0x22e6c98a; f2 = 0x10e6c98a; st = 0xa8e6c98a; tc = 0xfff5e2b5;
         }
 
@@ -339,12 +383,15 @@ public final class CardActivity extends Activity {
         mainBtn.setPadding(px(24), px(10), px(24), px(10));
         mainBtn.setOnClickListener(v -> {
             markInteracted();
-            backdrop.burst(0.5f, 0.74f, themeAccent(currentTheme), 28);
-            if (WatchStore.THEME_DEEP_SEA.equals(currentTheme)) {
+            backdrop.burst(0.5f, 0.74f, palette.accent, 28);
+            if (WatchStore.THEME_DEEP_SEA.equals(scene)) {
                 openBreathingOrb();
-            } else if (WatchStore.THEME_GOLD.equals(currentTheme)) {
+            } else if (WatchStore.THEME_GOLD.equals(scene)) {
                 nextQuoteWithAnim(1);
             } else {
+                if (flow.quietOnSleep(WatchStore.THEME_MIDNIGHT.equals(scene))) {
+                    WatchStore.quietForNight(this);
+                }
                 handler.postDelayed(this::closeCardAndClearNotification, 300L);
             }
         });
@@ -356,8 +403,8 @@ public final class CardActivity extends Activity {
 
         WatchChrome.GlassButton likeBtn = new WatchChrome.GlassButton(
             this, scale, liked ? "♥" : "♡", 0x1effffff, 0x0cffffff, 0x33ffffff,
-            liked ? 0xffff7c9c : 0xffd7ebe6, 20);
-        likeBtn.setLayoutParams(new LinearLayout.LayoutParams(px(44), px(44)));
+            liked ? 0xffff7c9c : palette.body, 20);
+        likeBtn.setLayoutParams(new LinearLayout.LayoutParams(px(48), px(48)));
         likeBtn.setOnClickListener(v -> {
             markInteracted();
             if (currentQuoteId != null) liked = WatchStore.toggleFavorite(this, currentQuoteId);
@@ -367,7 +414,7 @@ public final class CardActivity extends Activity {
                 liked ? 0x30ff7c9c : 0x1effffff,
                 liked ? 0x16ff7c9c : 0x0cffffff,
                 liked ? 0x88ff7c9c : 0x33ffffff,
-                liked ? 0xffff7c9c : 0xffd7ebe6);
+                liked ? 0xffff7c9c : palette.body);
             if (liked) backdrop.burst(0.66f, 0.74f, 0xffff7c9c, 24);
         });
         actionRow.addView(likeBtn);
@@ -375,14 +422,16 @@ public final class CardActivity extends Activity {
 
     private void switchToHappyBranch() {
         dualMood = false;
-        currentTheme = WatchStore.THEME_GOLD;
-        rebuildThemePool(currentTheme);
-        backdrop.configure(currentTheme, false, 72);
-        backdrop.burst(0.5f, 0.5f, 0xffe6c98a, 34);
-        currentKicker = "✨ 此刻高光";
+        scene = WatchStore.THEME_GOLD;
+        palette = WatchPalette.forTheme(WatchStore.resolveTheme(this, scene));
+        rebuildThemePool(scene);
+        backdrop.configure(palette.id, false, 72);
+        backdrop.burst(0.5f, 0.5f, palette.accent, 34);
+        currentKicker = flow.preview() ? "预览 · 此刻高光" : "✨ 此刻高光";
         kickerView.setText(currentKicker);
         applyThemeStyling();
-        WatchStore.Quote q = WatchStore.pickQuoteForTheme(this, WatchStore.THEME_GOLD);
+        WatchStore.Quote q = flow.preview() ? WatchStore.peekQuoteForTheme(this, scene)
+            : WatchStore.pickQuoteForTheme(this, scene);
         currentQuoteId = q.id;
         renderQuoteLines(q.text, q.author);
         rebuildActionButtons();
@@ -394,7 +443,6 @@ public final class CardActivity extends Activity {
         poolIndex = (poolIndex + dir + themePool.size()) % themePool.size();
         WatchStore.Quote q = themePool.get(poolIndex);
         currentQuoteId = q.id;
-        WatchChrome.tickHaptic(quoteLinesBox, false);
         quoteLinesBox.animate().alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(140)
             .withEndAction(() -> {
                 quoteLinesBox.setAlpha(1f);
@@ -404,56 +452,61 @@ public final class CardActivity extends Activity {
             }).start();
     }
 
-    private void buildBreathingOverlay(FrameLayout root) {
+    private void buildBreathingOverlay(FrameLayout root, int width, int height) {
         breathOverlay = new FrameLayout(this);
-        breathOverlay.setBackgroundColor(0xf4031011);
+        breathOverlay.setBackgroundColor((palette.surface & 0x00ffffff) | 0xf4000000);
         breathOverlay.setVisibility(View.GONE);
         breathOverlay.setAlpha(0f);
+        breathOverlay.setClickable(true);
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(px(56), px(56), px(56), px(56));
 
         breathOrb = new View(this);
         GradientDrawable orbBg = new GradientDrawable();
         orbBg.setShape(GradientDrawable.OVAL);
         orbBg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         orbBg.setGradientRadius(88f * scale);
-        orbBg.setColors(new int[] { 0xe8a4ffe4, 0x664ad4b2, 0x10105e58 });
+        orbBg.setColors(new int[] { palette.light, palette.tint(0x66), palette.tint(0x10) });
         breathOrb.setBackground(orbBg);
-        box.addView(breathOrb, new LinearLayout.LayoutParams(px(150), px(150)));
+        // Peak diameter is 150 * 1.26 = 189 px. Reserve room above AND below the orb.
+        FrameLayout orbSlot = new FrameLayout(this);
+        orbSlot.addView(breathOrb, new FrameLayout.LayoutParams(px(150), px(150), Gravity.CENTER));
+        box.addView(orbSlot, new LinearLayout.LayoutParams(px(196), px(196)));
 
         breathLabel = new TextView(this);
         breathLabel.setText("慢慢吸气");
-        breathLabel.setTextColor(0xffe8fff8);
+        breathLabel.setTextColor(palette.body);
         breathLabel.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * scale);
+        breathLabel.setGravity(Gravity.CENTER);
+        breathLabel.setIncludeFontPadding(false);
         breathLabel.setTypeface(WatchStore.resolveTypeface(this, true));
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        llp.topMargin = px(22);
+        llp.topMargin = px(2);
         box.addView(breathLabel, llp);
 
         breathSec = new TextView(this);
         breathSec.setText("4 秒");
-        breathSec.setTextColor(WatchChrome.MINT);
+        breathSec.setTextColor(palette.accent);
         breathSec.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18 * scale);
+        breathSec.setIncludeFontPadding(false);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = px(4);
+        slp.topMargin = px(2);
         box.addView(breathSec, slp);
 
         WatchChrome.GlassButton doneBtn = new WatchChrome.GlassButton(
-            this, scale, "好了，回表盘", 0x20ffffff, 0x0dffffff, 0x38ffffff, 0xffcbe8e1, 17);
+            this, scale, "好了，回表盘", 0x20ffffff, 0x0dffffff, 0x38ffffff, palette.body, 17);
         doneBtn.setPadding(px(22), px(9), px(22), px(9));
         doneBtn.setOnClickListener(v -> closeCardAndClearNotification());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = px(18);
+        blp.topMargin = px(9);
         box.addView(doneBtn, blp);
 
-        breathOverlay.addView(box, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        breathOverlay.addView(box, new FrameLayout.LayoutParams(width, height, Gravity.CENTER));
         root.addView(breathOverlay, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
@@ -466,21 +519,21 @@ public final class CardActivity extends Activity {
 
     private void runBreathPhase(int phaseIdx) {
         if (isFinishing() || isDestroyed()) return;
-        final String[] names = { "慢慢吸气", "轻轻屏住", "缓缓呼出" };
-        final int[] secs = { 4, 3, 6 };
-        final float[] scales = { 1.22f, 1.26f, 0.64f };
+        final String[] names = { "慢慢吸气", "轻轻屏住", "缓缓呼出", "自然放松" };
+        final float[] scales = { 1.22f, 1.26f, 0.64f, 1f };
         if (phaseIdx >= names.length) {
             closeCardAndClearNotification();
             return;
         }
         breathLabel.setText(names[phaseIdx]);
+        int seconds = CardFlow.phaseSeconds(phaseIdx);
         breathOrb.animate()
             .scaleX(scales[phaseIdx]).scaleY(scales[phaseIdx])
-            .setDuration(secs[phaseIdx] * 1000L)
+            .setDuration(seconds * 1000L)
             .setInterpolator(new DecelerateInterpolator())
             .start();
-        gentleBreathTick(phaseIdx == 2);
-        tickBreathCountdown(phaseIdx, secs[phaseIdx]);
+        if (phaseIdx < 3) gentleBreathTick(phaseIdx == 2);
+        tickBreathCountdown(phaseIdx, seconds);
     }
 
     private void tickBreathCountdown(int phaseIdx, int remain) {
@@ -494,6 +547,7 @@ public final class CardActivity extends Activity {
     }
 
     private void gentleBreathTick(boolean exhale) {
+        if (WatchStore.HAPTIC_SILENT.equals(WatchStore.hapticStyle(this))) return;
         try {
             Vibrator v = getSystemService(Vibrator.class);
             if (v != null && v.hasVibrator()) {
@@ -505,26 +559,40 @@ public final class CardActivity extends Activity {
 
     private void closeCardAndClearNotification() {
         handler.removeCallbacksAndMessages(null);
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) nm.cancel(CardNotifier.NOTIFY_ID);
+        clearOwnNotification();
         finishAndRemoveTask();
     }
 
-    @Override public boolean onGenericMotionEvent(MotionEvent event) {
-        if (!dualMood && breathOverlay.getVisibility() != View.VISIBLE
-                && event != null && event.getAction() == MotionEvent.ACTION_SCROLL) {
-            int src = event.getSource();
-            if ((src & InputDevice.SOURCE_ROTARY_ENCODER) != 0 || (src & InputDevice.SOURCE_CLASS_POINTER) != 0) {
-                float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
-                long now = System.currentTimeMillis();
-                if (axis != 0f && now - lastCrownSwitchMs > 280L) {
-                    lastCrownSwitchMs = now;
-                    nextQuoteWithAnim(axis < 0f ? 1 : -1);
-                    return true;
-                }
-            }
+    private void clearOwnNotification() {
+        if (flow != CardFlow.LIVE && flow != CardFlow.DEMO) return;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(flow == CardFlow.DEMO ? CardNotifier.DEMO_ID : CardNotifier.NOTIFY_ID);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event.getAction() != MotionEvent.ACTION_SCROLL
+                || (!event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
+                && (event.getSource() & InputDevice.SOURCE_CLASS_POINTER) == 0)) {
+            return super.dispatchGenericMotionEvent(event);
         }
-        return super.onGenericMotionEvent(event);
+        if (breathOverlay.getVisibility() == View.VISIBLE) return true;
+        float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
+        if (axis == 0f) axis = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+        if (axis == 0f) return super.dispatchGenericMotionEvent(event);
+        int dir = axis < 0f ? 1 : -1;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (reading.canScrollVertically(dir)) {
+            markInteracted();
+            lastCrownSwitchMs = now;
+            return WatchChrome.handleRotaryScroll(reading, null, event);
+        }
+        if (!dualMood && now - lastCrownSwitchMs > 280L) {
+            lastCrownSwitchMs = now;
+            if (event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER))
+                WatchChrome.crownHaptic(quoteLinesBox, false);
+            nextQuoteWithAnim(dir);
+        }
+        return true;
     }
 
     @Override protected void onResume() {
@@ -541,13 +609,6 @@ public final class CardActivity extends Activity {
         handler.removeCallbacksAndMessages(null);
         if (backdrop != null) backdrop.stopMotion();
         super.onDestroy();
-    }
-
-    private int themeAccent(String theme) {
-        if (WatchStore.THEME_MIDNIGHT.equals(theme)) return 0xff9fb7ff;
-        if (WatchStore.THEME_SUNSET.equals(theme)) return 0xffffb673;
-        if (WatchStore.THEME_GOLD.equals(theme)) return 0xffe6c98a;
-        return 0xff78edc8;
     }
 
     private int px(int base480) {

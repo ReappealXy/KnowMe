@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rexy.knowme.watch"
-    android:versionCode="2"
-    android:versionName="1.0.1">
+    android:versionCode="6"
+    android:versionName="1.0.5">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
     <uses-feature android:name="android.hardware.type.watch" />
@@ -19,12 +19,16 @@
 
     <application
         android:label="知我"
-        android:icon="@drawable/ic_knowme_watch"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
 
         <activity
             android:name=".MainActivity"
+            android:label="知我"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
