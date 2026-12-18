@@ -1,322 +1,247 @@
 package com.rexy.knowme.watch;
 
 import android.app.Activity;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.PowerManager;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Card theme swatches, font selector, haptic rhythm, and 15-second screen-off popup preview. */
+/** Local drafts only. The sample has no sensor, service, quote cursor or notification side effects. */
 public final class StyleActivity extends Activity {
-    private static final Handler SHARED = new Handler(Looper.getMainLooper());
-    private static PowerManager.WakeLock testWakeLock;
-
-    private WatchPalette palette;
-    private AmbientBackdropView backdrop;
-    private ScrollView scroll;
-    private WatchChrome.CurvedScrollbarView scrollbar;
-    private LinearLayout swatchRow;
-    private LinearLayout fontContainer;
-    private LinearLayout hapticCard;
-    private WatchChrome.GlassButton previewBtn, screenOffBtn, backBtn;
-    private TextView themeNameView;
-    private TextView hapticValueView;
-    private TextView testHintView;
-    private float scale;
-
-    private final String[] themeIds = {
+    private static final String[] THEMES = {
         WatchStore.THEME_AUTO, WatchStore.THEME_DEEP_SEA, WatchStore.THEME_MIDNIGHT,
         WatchStore.THEME_SUNSET, WatchStore.THEME_GOLD
     };
-    private final int[] themeColors = {
-        0xff44a89a, 0xff78edc8, 0xff7e9bff, 0xffef9753, 0xffe6c98a
+    private static final String[] FONTS = {
+        WatchStore.FONT_SERIF, WatchStore.FONT_ROUND, WatchStore.FONT_SANS
     };
+    private static final String[] FONT_LABELS = {"宋", "圆", "黑"};
 
-    @Override protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        palette = WatchStore.appPalette(this);
+    private float scale, rotaryRemainder;
+    private boolean fontMode;
+    private String[] choices;
+    private int selected;
+    private WatchPalette palette;
+    private AmbientBackdropView backdrop;
+    private LinearLayout swatchRow;
+    private TextView name, quote, status, motion;
+    private WatchChrome.GlassButton guard, settings, apply;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
         Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
         scale = Math.min(bounds.width(), bounds.height()) / 480f;
+        fontMode = getIntent().getBooleanExtra("font", false);
+        choices = fontMode ? FONTS : THEMES;
+        String draft = state != null ? state.getString("draft")
+            : fontMode ? WatchStore.fontStyle(this) : WatchStore.preferredTheme(this);
+        for (int i = 0; i < choices.length; i++) if (choices[i].equals(draft)) selected = i;
 
-        FrameLayout root = new FrameLayout(this);
+        FrameLayout root = new FrameLayout(this) {
+            private float downX, downY;
+            private boolean dragged;
+
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = event.getX();
+                    downY = event.getY();
+                    dragged = false;
+                }
+                float dx = event.getX() - downX, dy = event.getY() - downY;
+                // Cancel the original tap even when a swipe starts on a swatch or Apply.
+                if (!dragged && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)
+                        && Math.max(Math.abs(dx), Math.abs(dy)) >= px(36)) {
+                    dragged = true;
+                    MotionEvent cancel = MotionEvent.obtain(event);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                }
+                if (!dragged) super.dispatchTouchEvent(event);
+                else if (action == MotionEvent.ACTION_UP && Math.abs(dx) >= px(36)
+                        && Math.abs(dx) > Math.abs(dy)) {
+                    select(selected + (dx < 0 ? 1 : -1), false);
+                }
+                return true;
+            }
+        };
+        root.setBackgroundColor(Color.BLACK);
+        root.addView(label(fontMode ? "选择字体" : "选择主题", 23), at(126, 32, 61));
+
+        FrameLayout face = new FrameLayout(this) {
+            private final Path dial = new Path();
+
+            @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+                super.onSizeChanged(w, h, oldW, oldH);
+                dial.rewind();
+                dial.addCircle(w / 2f, h / 2f, Math.min(w, h) / 2f, Path.Direction.CW);
+            }
+
+            @Override protected void dispatchDraw(Canvas canvas) {
+                int save = canvas.save();
+                canvas.clipPath(dial);
+                super.dispatchDraw(canvas);
+                canvas.restoreToCount(save);
+            }
+
+            // Buttons on the model watch are decorative. Let swipes reach the parent.
+            @Override public boolean onInterceptTouchEvent(MotionEvent event) { return true; }
+        };
+        face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        root.addView(face, at(224, 224, 189));
         backdrop = new AmbientBackdropView(this);
-        backdrop.configure(palette.id, false, 68);
-        root.addView(backdrop, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        face.addView(backdrop, -1, -1);
+        if (fontMode) {
+            quote = label("慢一点没关系，\n方向是对的。", 23);
+            quote.setLineSpacing(px(6), 1f);
+            face.addView(quote, at(176, 100, 112));
+        } else {
+            buildHome(face);
+        }
 
-        scroll = new WatchChrome.RoundList(this, scale);
-
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER_HORIZONTAL);
-
-        TextView title = new TextView(this);
-        title.setText("主题与字体");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * scale);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        content.addView(title, -2, -2);
-        content.addView(spacer(10));
-
-        themeNameView = new TextView(this);
-        themeNameView.setTextColor(palette.accent);
-        themeNameView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18 * scale);
-        content.addView(themeNameView, -2, -2);
-        content.addView(spacer(12));
-
+        for (int direction : new int[] {-1, 1}) {
+            TextView arrow = label(direction < 0 ? "‹" : "›", 42);
+            arrow.setTextColor(0xbbffffff);
+            arrow.setContentDescription(direction < 0 ? "上一个" : "下一个");
+            arrow.setOnClickListener(v -> select(selected + direction, false));
+            FrameLayout.LayoutParams lp = at(64, 88, 189);
+            lp.leftMargin = px(direction * 148);
+            root.addView(arrow, lp);
+        }
+        name = label("", 21);
+        name.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        root.addView(name, at(240, 30, 316));
         swatchRow = new LinearLayout(this);
-        swatchRow.setOrientation(LinearLayout.HORIZONTAL);
         swatchRow.setGravity(Gravity.CENTER);
-        content.addView(swatchRow, -2, -2);
-        content.addView(spacer(18));
+        root.addView(swatchRow, at(264, 44, 352));
+        for (int i = 0; i < choices.length; i++) {
+            final int index = i;
+            TextView dot = label(fontMode ? FONT_LABELS[i]
+                : i == 0 ? "自" : "", 16);
+            dot.setContentDescription(choiceName(i));
+            dot.setOnClickListener(v -> select(index, false));
+            swatchRow.addView(dot, px(48), px(44));
+        }
 
-        fontContainer = new WatchChrome.RowGroup(this);
-        fontContainer.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        content.addView(fontContainer);
-        content.addView(spacer(10));
-
-        // Haptic rhythm row
-        hapticCard = cardBox(0x22ffffff);
-        hapticCard.setClickable(true);
-        hapticCard.setOnClickListener(v -> {
-            String cur = WatchStore.hapticStyle(this);
-            String next = WatchStore.HAPTIC_DOUBLE.equals(cur) ? WatchStore.HAPTIC_EXHALE
-                : WatchStore.HAPTIC_EXHALE.equals(cur) ? WatchStore.HAPTIC_SILENT
-                : WatchStore.HAPTIC_DOUBLE;
-            WatchStore.setHapticStyle(this, next);
-            CardNotifier.playCardHaptic(this);
-            refreshUi();
+        apply = new WatchChrome.GlassButton(this, scale, fontMode ? "应用字体" : "应用主题",
+            0, 0, 0, 0, 21);
+        apply.setOnClickListener(v -> {
+            if (fontMode) WatchStore.setFontStyle(this, choices[selected]);
+            else WatchStore.setPreferredTheme(this, choices[selected]);
+            finish();
         });
-        TextView ht = new TextView(this);
-        ht.setText("弹卡震动节奏（点此切换试震）");
-        ht.setTextColor(Color.WHITE);
-        ht.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18 * scale);
-        ht.setTypeface(Typeface.DEFAULT_BOLD);
-        hapticCard.addView(ht);
-        hapticValueView = new TextView(this);
-        hapticValueView.setTextColor(palette.accent);
-        hapticValueView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * scale);
-        hapticCard.addView(hapticValueView);
-        content.addView(hapticCard);
-        content.addView(spacer(14));
-
-        previewBtn = new WatchChrome.GlassButton(
-            this, scale, "立即预览当前主题", palette.light, palette.strong, 0x66ffffff, palette.surface, 20);
-        previewBtn.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, px(50)));
-        previewBtn.setOnClickListener(v -> launchImmediatePreview());
-        content.addView(previewBtn);
-        content.addView(spacer(10));
-
-        screenOffBtn = new WatchChrome.GlassButton(
-            this, scale, "15 秒息屏弹卡体验", 0x28ffffff, 0x10ffffff, palette.tint(0x55), palette.accent, 19);
-        screenOffBtn.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, px(48)));
-        screenOffBtn.setOnClickListener(v -> schedule15sDemo());
-        content.addView(screenOffBtn);
-
-        testHintView = new TextView(this);
-        testHintView.setTextColor(WatchChrome.WARN);
-        testHintView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * scale);
-        testHintView.setGravity(Gravity.CENTER);
-        testHintView.setVisibility(View.GONE);
-        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        hp.topMargin = px(8);
-        content.addView(testHintView, hp);
-
-        content.addView(spacer(12));
-        backBtn = new WatchChrome.GlassButton(
-            this, scale, "返回设置", 0x20ffffff, 0x0affffff, 0x33ffffff, palette.body, 19);
-        backBtn.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, px(48)));
-        backBtn.setOnClickListener(v -> finish());
-        content.addView(backBtn);
-
-        WatchChrome.attachRoundList(root, scroll, content, scale);
-
-        scrollbar = new WatchChrome.CurvedScrollbarView(this, scale);
-        root.addView(scrollbar, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        WatchChrome.enableRotaryScroll(scroll, scrollbar);
+        root.addView(apply, at(164, 52, 402));
+        render();
         setContentView(root);
         root.post(() -> {
             WindowInsetsController bars = root.getWindowInsetsController();
             if (bars != null) bars.hide(WindowInsets.Type.systemBars());
         });
-
-        refreshUi();
     }
 
-    private void refreshUi() {
-        String selectedTheme = WatchStore.preferredTheme(this);
-        palette = WatchStore.appPalette(this);
-        themeNameView.setText("全局主题 · " + WatchStore.themeName(selectedTheme));
-        themeNameView.setTextColor(palette.accent);
-        hapticValueView.setTextColor(palette.accent);
-        ((GradientDrawable) hapticCard.getBackground()).setColor(palette.panel());
-        previewBtn.setColors(palette.light, palette.strong, 0x66ffffff, palette.surface);
-        screenOffBtn.setColors(0x28ffffff, 0x10ffffff, palette.tint(0x55), palette.accent);
-        backBtn.setTextColor(palette.body);
-        scrollbar.setAccent(palette.accent);
-        backdrop.configure(palette.id, false, 68);
+    private void buildHome(FrameLayout face) {
+        status = label("● 知我 · 守护中", 14);
+        face.addView(status, at(148, 24, 53));
+        LinearLayout pulse = new LinearLayout(this);
+        pulse.setGravity(Gravity.CENTER);
+        pulse.addView(label("72", 46));
+        pulse.addView(label(" bpm", 14));
+        face.addView(pulse, at(170, 58, 94));
+        motion = label("在腕 · 静坐平稳", 14);
+        face.addView(motion, at(158, 24, 132));
 
-        swatchRow.removeAllViews();
-        for (int i = 0; i < themeIds.length; i++) {
-            final String tid = themeIds[i];
-            boolean sel = tid.equals(selectedTheme);
-            TextView dot = new TextView(this);
-            dot.setGravity(Gravity.CENTER);
-            dot.setText(WatchStore.THEME_AUTO.equals(tid) ? "自" : "");
-            dot.setTextColor(Color.WHITE);
-            dot.setContentDescription(WatchStore.themeName(tid));
-            dot.setSelected(sel);
-            dot.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * scale);
-            dot.setTypeface(Typeface.DEFAULT_BOLD);
-            GradientDrawable circle = new GradientDrawable();
-            circle.setShape(GradientDrawable.OVAL);
-            circle.setColor(themeColors[i]);
-            circle.setStroke(px(sel ? 3 : 1), sel ? Color.WHITE : 0x44ffffff);
-            dot.setBackground(circle);
-            int sz = px(sel ? 46 : 38);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
-            lp.leftMargin = px(5);
-            lp.rightMargin = px(5);
-            dot.setOnClickListener(v -> {
-                WatchStore.setPreferredTheme(this, tid);
-                WatchChrome.tickHaptic(v, false);
-                backdrop.burst(0.5f, 0.28f, themeColors[findIndex(tid)], 18);
-                refreshUi();
-            });
-            swatchRow.addView(dot, lp);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER);
+        guard = new WatchChrome.GlassButton(this, scale, "暂停守护", 0, 0, 0, 0, 13);
+        settings = new WatchChrome.GlassButton(this, scale, "设置", 0, 0, 0, 0, 13);
+        guard.setClickable(false);
+        settings.setClickable(false);
+        actions.addView(guard, px(77), px(30));
+        actions.addView(new View(this), px(6), 1);
+        actions.addView(settings, px(54), px(30));
+        face.addView(actions, at(144, 32, 164));
+    }
+
+    private void render() {
+        String id = choices[selected];
+        palette = fontMode ? WatchStore.appPalette(this) : WatchPalette.forTheme(id);
+        backdrop.configure(palette.id, !fontMode, 72);
+        if (fontMode) {
+            quote.setTypeface(WatchStore.resolveTypeface(id, true));
+            quote.setTextColor(palette.body);
+        } else {
+            status.setTextColor(palette.accent);
+            motion.setTextColor(palette.body);
+            guard.setColors(palette.tint(0x28), palette.tint(0x10), palette.tint(0x55), palette.accent);
+            settings.setColors(palette.tint(0x28), palette.tint(0x10), palette.tint(0x55), palette.body);
         }
+        name.setText(choiceName(selected));
+        name.setTextColor(palette.accent);
+        apply.setColors(palette.light, palette.strong, 0x66ffffff, palette.surface);
 
-        fontContainer.removeAllViews();
-        String curFont = WatchStore.fontStyle(this);
-        addFontOption(WatchStore.FONT_SERIF, "人文宋体 · 静谧治愈", "心跳快了一点，先松开肩膀。",
-            Typeface.create(Typeface.SERIF, Typeface.BOLD), curFont);
-        addFontOption(WatchStore.FONT_ROUND, "温润圆体 · 深夜陪伴", "世界已经睡着了，去躺下吧。",
-            Typeface.create("sans-serif-medium", Typeface.NORMAL), curFont);
-        addFontOption(WatchStore.FONT_SANS, "极简黑体 · 清醒克制", "慢一点没关系，方向是对的。",
-            Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD), curFont);
-
-        hapticValueView.setText("当前：" + WatchStore.hapticLabel(WatchStore.hapticStyle(this)));
-    }
-
-    private void addFontOption(String id, String name, String sample, Typeface tf, String current) {
-        boolean sel = id.equals(current);
-        LinearLayout box = cardBox(sel ? palette.tint(0xaa) : 0x1effffff);
-        box.setClickable(true);
-        box.setOnClickListener(v -> {
-            WatchStore.setFontStyle(this, id);
-            WatchChrome.tickHaptic(v, false);
-            v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(90)
-                .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(220)
-                    .setInterpolator(new OvershootInterpolator(1.5f)).start()).start();
-            refreshUi();
-        });
-        TextView t = new TextView(this);
-        t.setText(name);
-        t.setTextColor(sel ? palette.accent : Color.WHITE);
-        t.setTypeface(tf);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 20 * scale);
-        t.setGravity(Gravity.CENTER);
-        box.addView(t);
-
-        TextView s = new TextView(this);
-        s.setText(sample);
-        s.setTextColor(palette.muted);
-        s.setTypeface(tf);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * scale);
-        s.setGravity(Gravity.CENTER);
-        box.addView(s);
-
-        fontContainer.addView(box);
-        fontContainer.addView(spacer(10));
-    }
-
-    private void launchImmediatePreview() {
-        String theme = palette.id;
-        CardNotifier.preview(this, theme, false, false);
-    }
-
-    private void schedule15sDemo() {
-        final String theme = palette.id;
-        final android.content.Context app = getApplicationContext();
-        PowerManager pm = app.getSystemService(PowerManager.class);
-        if (pm != null) {
-            if (testWakeLock != null && testWakeLock.isHeld()) {
-                try { testWakeLock.release(); } catch (RuntimeException ignored) {}
-            }
-            testWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KnowMe:StyleDemo");
-            testWakeLock.acquire(22_000L);
+        for (int i = 0; i < choices.length; i++) {
+            TextView dot = (TextView) swatchRow.getChildAt(i);
+            boolean active = i == selected;
+            dot.setSelected(active);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.OVAL);
+            bg.setColor(fontMode || i == 0 ? palette.surface : WatchPalette.forTheme(choices[i]).accent);
+            if (active) bg.setStroke(px(3), Color.WHITE);
+            int size = px(active ? 36 : fontMode || i == 0 ? 30 : 22);
+            // Keep the touch target larger than the visible dot.
+            dot.setBackground(new android.graphics.drawable.InsetDrawable(bg,
+                (px(48) - size) / 2, (px(44) - size) / 2, (px(48) - size) / 2, (px(44) - size) / 2));
+            dot.setPadding(0, 0, 0, 0);
         }
-        testHintView.setText("15 秒倒计时中，请盖屏息屏");
-        testHintView.setVisibility(View.VISIBLE);
-        SHARED.postDelayed(() -> {
-            CardNotifier.preview(app, theme, WatchStore.THEME_DEEP_SEA.equals(theme), true);
-            SHARED.postDelayed(() -> {
-                if (testWakeLock != null && testWakeLock.isHeld()) {
-                    try { testWakeLock.release(); } catch (RuntimeException ignored) {}
-                }
-            }, 4000L);
-        }, 15_000L);
-        SHARED.postDelayed(() -> {
-            if (!isFinishing() && !isDestroyed()) moveTaskToBack(true);
-        }, 2000L);
     }
 
-    private int findIndex(String tid) {
-        for (int i = 0; i < themeIds.length; i++) if (themeIds[i].equals(tid)) return i;
-        return 0;
+    private String choiceName(int index) {
+        return fontMode ? WatchStore.fontName(choices[index]) : WatchStore.themeName(choices[index]);
     }
 
-    private LinearLayout cardBox(int strokeColor) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(22 * scale);
-        bg.setColor(palette.panel());
-        bg.setStroke(px(1), strokeColor);
-        box.setBackground(bg);
-        int pad = px(14);
-        box.setPadding(pad, pad, pad, pad);
-        box.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        return box;
+    private void select(int index, boolean crown) {
+        selected = Math.floorMod(index, choices.length);
+        if (crown) WatchChrome.crownHaptic(name, false);
+        else WatchChrome.tickHaptic(name, false);
+        render();
     }
 
-    private View spacer(int h480) {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(1, px(h480)));
-        return v;
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event.getAction() == MotionEvent.ACTION_SCROLL
+                && (event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
+                || (event.getSource() & InputDevice.SOURCE_CLASS_POINTER) != 0)) {
+            float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
+            if (axis == 0f) axis = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            rotaryRemainder -= axis;
+            int steps = (int) rotaryRemainder;
+            rotaryRemainder -= steps;
+            if (steps != 0) select(selected + steps, true);
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(event);
     }
 
-    @Override public boolean onGenericMotionEvent(MotionEvent event) {
-        return WatchChrome.handleRotaryScroll(scroll, scrollbar, event)
-            || super.onGenericMotionEvent(event);
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putString("draft", choices[selected]);
+        super.onSaveInstanceState(out);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (scroll != null) scroll.requestFocus();
         backdrop.startMotion();
     }
 
@@ -325,7 +250,23 @@ public final class StyleActivity extends Activity {
         super.onPause();
     }
 
-    private int px(int base480) {
-        return Math.round(base480 * scale);
+    private TextView label(String text, int size) {
+        TextView v = new TextView(this);
+        v.setText(text);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * scale);
+        v.setTextColor(Color.WHITE);
+        v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setIncludeFontPadding(false);
+        v.setGravity(Gravity.CENTER);
+        return v;
     }
+
+    private FrameLayout.LayoutParams at(int width, int height, int centerY) {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+            px(width), px(height), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = px(centerY) - px(height) / 2;
+        return lp;
+    }
+
+    private int px(int n) { return Math.round(n * scale); }
 }

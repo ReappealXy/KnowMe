@@ -1,7 +1,8 @@
 package com.rexy.knowme.watch;
 
 import android.app.Activity;
-import android.app.NotificationManager;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -17,368 +18,248 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.animation.OvershootInterpolator;
+import android.widget.Toast;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/**
- * Unified Settings Hub (strict 480x480 circular safe zone):
- * - Sub-entries: Preview Card, Style & Fonts, My Quotes
- * - HR threshold precision dial, Card stay duration (default 10s), Guard mode, Toggles & Permissions
- */
+/** A read-only settings list. Each editor commits only on an explicit save. */
 public final class SettingsActivity extends Activity {
     private WatchPalette palette;
     private AmbientBackdropView backdrop;
     private ScrollView scroll;
     private WatchChrome.CurvedScrollbarView scrollbar;
-    private TextView hrNumberView;
-    private WatchChrome.TickGaugeView tickGauge;
-    private TextView timeoutValueView;
-    private TextView modeValueView;
-    private TextView bedtimeValueView;
-    private TextView cooldownValueView;
-    private TextView fsiStatusView;
+    private LinearLayout content;
     private float scale;
+    private String page;
+    private String draft;
 
-    @Override protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        buildPage();
-    }
-
-    private void buildPage() {
-        palette = WatchStore.appPalette(this);
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
         Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
         scale = Math.min(bounds.width(), bounds.height()) / 480f;
-
-        FrameLayout root = new FrameLayout(this);
-        backdrop = new AmbientBackdropView(this);
-        backdrop.configure(palette.id, false, 64);
-        root.addView(backdrop, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        scroll = new WatchChrome.RoundList(this, scale);
-
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER_HORIZONTAL);
-
-        TextView title = new TextView(this);
-        title.setText("知我设置");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * scale);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setGravity(Gravity.CENTER);
-        content.addView(title, -2, -2);
-        content.addView(spacer(8));
-
-        // ---- Unified Sub-Entries moved out of Home ----
-        addNavRow(content, "主题与字体", "全局主题 · 字体 · 震感体验",
-            () -> startActivity(new Intent(this, StyleActivity.class)));
-
-        addNavRow(content, "我的文案库", "查看名家原句 · 添加自定义短句",
-            () -> startActivity(new Intent(this, QuotesActivity.class)));
-
-        addNavRow(content, "立即预览卡片", "体验当前主题与脉搏注脚动效", this::openPreviewCard);
-
-        content.addView(spacer(6));
-
-        // ---- Trigger & Timeout Controls ----
-        content.addView(buildHrDialCard());
-        content.addView(spacer(12));
-
-        timeoutValueView = addCycleRow(content, "卡片弹出停留时长", "", () -> {
-            int[] opts = { 5, 10, 15, 30, 0 };
-            int cur = WatchStore.cardTimeoutSeconds(this);
-            int idx = 1;
-            for (int i = 0; i < opts.length; i++) if (opts[i] == cur) idx = i;
-            WatchStore.setCardTimeoutSeconds(this, opts[(idx + 1) % opts.length]);
-            refreshValues();
-        });
-
-        modeValueView = addCycleRow(content, "守护频率模式", "", () -> {
-            String cur = WatchStore.guardMode(this);
-            String next = WatchStore.MODE_BALANCED.equals(cur) ? WatchStore.MODE_SAVER
-                : WatchStore.MODE_SAVER.equals(cur) ? WatchStore.MODE_SENSITIVE
-                : WatchStore.MODE_BALANCED;
-            WatchStore.setGuardMode(this, next);
-            GuardianService.restartIfRunning(this);
-            refreshValues();
-        });
-
-        addToggleRow(content, "静坐心率异动", "静止超阈值时弹卡",
-            WatchStore.anxietyEnabled(this), v -> WatchStore.setAnxietyEnabled(this, v));
-
-        addToggleRow(content, "深夜未睡守护", "夜间亮屏时提醒一次",
-            WatchStore.lateNightEnabled(this), v -> WatchStore.setLateNightEnabled(this, v));
-
-        bedtimeValueView = addCycleRow(content, "深夜提醒时间", "", () -> {
-            int[] opts = { 23 * 60, 23 * 60 + 30, 0, 30 };
-            int cur = WatchStore.lateNightMinutes(this);
-            int idx = 0;
-            for (int i = 0; i < opts.length; i++) if (opts[i] == cur) idx = i;
-            WatchStore.setLateNightMinutes(this, opts[(idx + 1) % opts.length]);
-            refreshValues();
-        });
-
-        cooldownValueView = addCycleRow(content, "防打扰冷却策略", "", () -> {
-            int cur = WatchStore.cooldownMinutes(this);
-            int nextCd = cur == 30 ? 60 : cur == 60 ? 120 : 30;
-            int nextLim = nextCd == 30 ? 6 : nextCd == 60 ? 4 : 3;
-            WatchStore.setCooldownMinutes(this, nextCd);
-            WatchStore.setDailyLimit(this, nextLim);
-            refreshValues();
-        });
-
-        addToggleRow(content, "表冠刻度震感", "开启后跟随系统触感",
-            WatchStore.crownHapticEnabled(this), v -> WatchStore.setCrownHapticEnabled(this, v));
-
-        fsiStatusView = addCycleRow(content, "息屏全屏弹窗权限", "", this::openFsiSettings);
-
-        content.addView(spacer(10));
-        WatchChrome.GlassButton backBtn = new WatchChrome.GlassButton(
-            this, scale, "返回首页", palette.tint(0x35), palette.tint(0x14), palette.tint(0x66), palette.body, 23);
-        backBtn.setLayoutParams(new LinearLayout.LayoutParams(px(192), px(64)));
-        backBtn.setOnClickListener(v -> finish());
-        content.addView(backBtn);
-
-        WatchChrome.attachRoundList(root, scroll, content, scale);
-
-        scrollbar = new WatchChrome.CurvedScrollbarView(this, scale);
-        root.addView(scrollbar, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        WatchChrome.enableRotaryScroll(scroll, scrollbar);
-        setContentView(root);
-        root.post(() -> {
-            WindowInsetsController bars = root.getWindowInsetsController();
-            if (bars != null) bars.hide(WindowInsets.Type.systemBars());
-        });
-
-        refreshValues();
-    }
-
-    private void openPreviewCard() {
-        String theme = WatchStore.resolveTheme(this, WatchStore.THEME_DEEP_SEA);
-        CardNotifier.preview(this, theme, WatchStore.THEME_DEEP_SEA.equals(theme), false);
-    }
-
-    private void addNavRow(LinearLayout parent, String title, String sub, Runnable onClick) {
-        LinearLayout card = cardContainer(palette.tint(0x36));
-        card.setPadding(px(22), px(12), px(22), px(12));
-        card.setClickable(true);
-        card.setOnClickListener(v -> {
-            WatchChrome.tickHaptic(v, false);
-            onClick.run();
-        });
-        TextView t = new TextView(this);
-        t.setText(title + "  ›");
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22 * scale);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(t);
-
-        TextView s = new TextView(this);
-        s.setText(sub);
-        s.setTextColor(palette.muted);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * scale);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sp.topMargin = px(3);
-        card.addView(s, sp);
-
-        parent.addView(card);
-        parent.addView(spacer(10));
-    }
-
-    private LinearLayout buildHrDialCard() {
-        LinearLayout card = cardContainer(palette.tint(0x40));
-        TextView hdr = new TextView(this);
-        hdr.setText("静态心率弹窗阈值");
-        hdr.setTextColor(palette.body);
-        hdr.setTextSize(TypedValue.COMPLEX_UNIT_PX, 17 * scale);
-        hdr.setGravity(Gravity.CENTER);
-        card.addView(hdr);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rp.topMargin = px(8);
-        card.addView(row, rp);
-
-        WatchChrome.GlassButton minus = new WatchChrome.GlassButton(
-            this, scale, "−", 0x1effffff, 0x0cffffff, 0x38ffffff, palette.accent, 26);
-        minus.setLayoutParams(new LinearLayout.LayoutParams(px(44), px(44)));
-        minus.setOnClickListener(v -> adjustHr(-2));
-        row.addView(minus);
-
-        hrNumberView = new TextView(this);
-        hrNumberView.setTextColor(palette.accent);
-        hrNumberView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 36 * scale);
-        hrNumberView.setTypeface(Typeface.DEFAULT_BOLD);
-        hrNumberView.setGravity(Gravity.CENTER);
-        row.addView(hrNumberView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        WatchChrome.GlassButton plus = new WatchChrome.GlassButton(
-            this, scale, "+", 0x1effffff, 0x0cffffff, 0x38ffffff, palette.accent, 24);
-        plus.setLayoutParams(new LinearLayout.LayoutParams(px(44), px(44)));
-        plus.setOnClickListener(v -> adjustHr(2));
-        row.addView(plus);
-
-        tickGauge = new WatchChrome.TickGaugeView(this, scale, WatchStore.hrThreshold(this));
-        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, px(16));
-        gp.topMargin = px(8);
-        card.addView(tickGauge, gp);
-
-        return card;
-    }
-
-    private void adjustHr(int delta) {
-        int before = WatchStore.hrThreshold(this);
-        int next = Math.max(75, Math.min(140, before + delta));
-        if (next == before) {
-            WatchChrome.tickHaptic(hrNumberView, true);
-            return;
-        }
-        WatchStore.setHrThreshold(this, next);
-        GuardianService.restartIfRunning(this);
-        hrNumberView.setText(next + " bpm");
-        hrNumberView.setScaleX(0.86f);
-        hrNumberView.setScaleY(0.86f);
-        hrNumberView.animate().scaleX(1f).scaleY(1f).setDuration(240)
-            .setInterpolator(new OvershootInterpolator(1.8f)).start();
-        tickGauge.setValue(next);
-    }
-
-    private void addToggleRow(LinearLayout parent, String title, String sub,
-                              boolean initial, WatchChrome.SpringSwitchView.OnToggleListener listener) {
-        LinearLayout card = cardContainer(0x1affffff);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView t = new TextView(this);
-        t.setText(title);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22 * scale);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        texts.addView(t);
-
-        TextView s = new TextView(this);
-        s.setText(sub);
-        s.setTextColor(palette.muted);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * scale);
-        texts.addView(s);
-
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tp.rightMargin = px(8);
-        card.addView(texts, tp);
-
-        WatchChrome.SpringSwitchView sw = new WatchChrome.SpringSwitchView(this, scale, initial);
-        sw.setOnToggleListener(listener);
-        card.addView(sw);
-
-        parent.addView(card);
-        parent.addView(spacer(10));
-    }
-
-    private TextView addCycleRow(LinearLayout parent, String title, String initialSub, Runnable onClick) {
-        LinearLayout card = cardContainer(0x1affffff);
-        card.setClickable(true);
-        card.setOnClickListener(v -> {
-            WatchChrome.tickHaptic(v, false);
-            v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(90)
-                .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(220)
-                    .setInterpolator(new OvershootInterpolator(1.5f)).start()).start();
-            onClick.run();
-        });
-
-        TextView t = new TextView(this);
-        t.setText(title);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22 * scale);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(t);
-
-        TextView sub = new TextView(this);
-        sub.setText(initialSub);
-        sub.setTextColor(palette.accent);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_PX, 17 * scale);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sp.topMargin = px(4);
-        card.addView(sub, sp);
-
-        parent.addView(card);
-        parent.addView(spacer(10));
-        return sub;
-    }
-
-    private void openFsiSettings() {
-        if (Build.VERSION.SDK_INT < 34) return;
-        try {
-            Intent i = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
-                .setData(Uri.parse("package:" + getPackageName()));
-            if (i.resolveActivity(getPackageManager()) != null) startActivity(i);
-        } catch (RuntimeException ignored) {}
-    }
-
-    private void refreshValues() {
-        int thr = WatchStore.hrThreshold(this);
-        hrNumberView.setText(thr + " bpm");
-        tickGauge.setValue(thr);
-        timeoutValueView.setText(WatchStore.cardTimeoutLabel(WatchStore.cardTimeoutSeconds(this)));
-        modeValueView.setText(WatchStore.guardModeLabel(WatchStore.guardMode(this)) + "  ›");
-        bedtimeValueView.setText(WatchStore.formatMinutes(WatchStore.lateNightMinutes(this)) + " 后（点此切换）");
-        cooldownValueView.setText("冷却 " + WatchStore.cooldownMinutes(this)
-            + " 分 · 每日上限 " + WatchStore.dailyLimit(this) + " 次");
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        boolean fsi = Build.VERSION.SDK_INT < 34 || (nm != null && nm.canUseFullScreenIntent());
-        fsiStatusView.setText(fsi ? "已允许（息屏可直接弹卡）" : "未开启 · 点此开启");
-        fsiStatusView.setTextColor(fsi ? palette.accent : WatchChrome.WARN);
-    }
-
-    private LinearLayout cardContainer(int strokeColor) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(22 * scale);
-        bg.setColor(palette.panel());
-        bg.setStroke(px(1), strokeColor);
-        box.setBackground(bg);
-        int pad = px(14);
-        box.setPadding(px(22), pad, px(22), pad);
-        box.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        return box;
-    }
-
-    private View spacer(int h480) {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(1, px(h480)));
-        return v;
-    }
-
-    @Override public boolean onGenericMotionEvent(MotionEvent event) {
-        return WatchChrome.handleRotaryScroll(scroll, scrollbar, event)
-            || super.onGenericMotionEvent(event);
+        page = getIntent().getStringExtra("page");
+        if ("haptic".equals(page)) draft = WatchStore.hapticStyle(this);
+        if ("crown".equals(page)) draft = String.valueOf(WatchStore.crownHapticEnabled(this));
+        if ("spike".equals(page)) draft = String.valueOf(WatchStore.anxietyEnabled(this));
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (palette != WatchStore.appPalette(this)) {
-            int y = scroll.getScrollY();
-            buildPage();
-            scroll.post(() -> scroll.scrollTo(0, y));
-        }
-        if (scroll != null) scroll.requestFocus();
+        buildPage();
+    }
+
+    private void buildPage() {
+        int y = scroll == null ? 0 : scroll.getScrollY();
+        if (backdrop != null) backdrop.stopMotion();
+        palette = WatchStore.appPalette(this);
+        FrameLayout root = new FrameLayout(this);
+        backdrop = new AmbientBackdropView(this);
+        backdrop.configure(palette.id, false, 64);
+        root.addView(backdrop);
+        scroll = new WatchChrome.RoundList(this, scale);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        if ("permissions".equals(page)) permissions();
+        else if ("style".equals(page)) appearance();
+        else if (draft != null) choices();
+        else hub();
+        WatchChrome.attachRoundList(root, scroll, content, scale);
+        scrollbar = new WatchChrome.CurvedScrollbarView(this, scale);
+        root.addView(scrollbar);
+        WatchChrome.enableRotaryScroll(scroll, scrollbar);
+        setContentView(root);
+        ScrollView list = scroll;
+        root.post(() -> {
+            WindowInsetsController bars = root.getWindowInsetsController();
+            if (bars != null) bars.hide(WindowInsets.Type.systemBars());
+            list.scrollTo(0, y);
+        });
         backdrop.startMotion();
-        refreshValues();
+    }
+
+    private void hub() {
+        title("知我设置");
+        row("主题与字体", WatchStore.themeName(WatchStore.preferredTheme(this)) + " · "
+            + WatchStore.fontName(WatchStore.fontStyle(this)), () -> open("style"));
+        row("我的文案库", "查看与管理文案", () -> startActivity(new Intent(this, QuotesActivity.class)));
+        row("立即预览卡片", "体验当前主题", () -> {
+            String theme = WatchStore.appPalette(this).id;
+            CardNotifier.preview(this, theme, WatchStore.THEME_DEEP_SEA.equals(theme), false);
+        });
+        row("心率触发阈值", WatchStore.hrThreshold(this) + " bpm", () -> edit("threshold"));
+        row("卡片停留时长", WatchStore.cardTimeoutLabel(WatchStore.cardTimeoutSeconds(this)), () -> edit("timeout"));
+        row("守护检测频率", WatchStore.guardModeLabel(this), () -> edit("interval"));
+        row("夜间定时提醒", WatchStore.lateNightEnabled(this)
+            ? "每晚 " + WatchStore.formatMinutes(WatchStore.lateNightMinutes(this)) : "已关闭", () -> edit("night"));
+        row("免打扰时间段", quietLabel(), () -> startActivity(new Intent(this, QuietActivity.class)));
+        row("提醒冷却时间", WatchStore.cooldownMinutes(this) == 0 ? "不设间隔"
+            : WatchStore.cooldownMinutes(this) + " 分钟", () -> edit("cooldown"));
+        row("每日提醒上限", "心率卡片 " + WatchStore.dailyLimit(this) + " 次", () -> edit("limit"));
+        row("静坐心率异动", WatchStore.anxietyEnabled(this) ? "已开启" : "已关闭", () -> open("spike"));
+        row("震动方式", WatchStore.hapticLabel(WatchStore.hapticStyle(this)), () -> open("haptic"));
+        row("表冠刻度震感", WatchStore.crownHapticEnabled(this) ? "跟随系统" : "已关闭", () -> open("crown"));
+        row("权限管理", bodyAllowed() && CardNotifier.canPost(this) && NightAlarm.exactAllowed(this)
+            && CardNotifier.fullScreenAllowed(this) ? "已授权" : "部分权限未开启", () -> open("permissions"));
+        button("返回首页", this::finish);
+    }
+
+    private String quietLabel() {
+        int count = 0;
+        String first = "未开启";
+        for (QuietPeriod p : WatchStore.quietPeriods(this)) {
+            if (p.enabled && ++count == 1) {
+                first = WatchStore.formatMinutes(p.start) + (p.start > p.end ? " — 次日 " : " — ")
+                    + WatchStore.formatMinutes(p.end);
+            }
+        }
+        return count < 2 ? first : first + " 等 " + count + " 段";
+    }
+
+    private void edit(String key) {
+        startActivity(new Intent(this, SettingEditorActivity.class).putExtra("key", key));
+    }
+
+    private void open(String key) {
+        startActivity(new Intent(this, SettingsActivity.class).putExtra("page", key));
+    }
+
+    private void appearance() {
+        title("主题与字体");
+        row("全局主题", WatchStore.themeName(WatchStore.preferredTheme(this)), () ->
+            startActivity(new Intent(this, StyleActivity.class)));
+        row("卡片字体", WatchStore.fontName(WatchStore.fontStyle(this)), () ->
+            startActivity(new Intent(this, StyleActivity.class).putExtra("font", true)));
+        button("返回设置", this::finish);
+    }
+
+    private void choices() {
+        if ("haptic".equals(page)) {
+            title("震动方式");
+            option(WatchStore.HAPTIC_DOUBLE, "轻拍两下", "点按体验");
+            option(WatchStore.HAPTIC_EXHALE, "呼气渐弱", "点按体验");
+            option(WatchStore.HAPTIC_SILENT, "仅亮屏不震", "关闭卡片震动");
+        } else if ("spike".equals(page)) {
+            title("静坐心率异动");
+            option("true", "开启", "静坐时达到阈值提醒");
+            option("false", "关闭", "保留心率回落提醒");
+        } else {
+            title("表冠刻度震感");
+            option("true", "跟随系统", "转动表冠时使用系统触感");
+            option("false", "关闭", "转动表冠时不反馈");
+        }
+        button("保存设置", () -> {
+            if ("haptic".equals(page)) WatchStore.setHapticStyle(this, draft);
+            else if ("spike".equals(page)) WatchStore.setAnxietyEnabled(this, Boolean.parseBoolean(draft));
+            else WatchStore.setCrownHapticEnabled(this, Boolean.parseBoolean(draft));
+            finish();
+        });
+    }
+
+    private void option(String value, String label, String subtitle) {
+        row((value.equals(draft) ? "✓  " : "○  ") + label, subtitle, () -> {
+            draft = value;
+            if ("haptic".equals(page)) CardNotifier.playCardHaptic(this, value);
+            buildPage();
+        });
+    }
+
+    private boolean bodyAllowed() {
+        return checkSelfPermission(Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void permissions() {
+        title("权限管理");
+        row("卡片通知", status(CardNotifier.canPost(this)), () -> {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 21);
+            } else systemPage(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        });
+        row("精确定时", status(NightAlarm.exactAllowed(this)), () ->
+            systemPage(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM));
+        row("息屏全屏提醒", status(CardNotifier.fullScreenAllowed(this)), () ->
+            systemPage(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT));
+        row("身体传感器", status(bodyAllowed()), () -> {
+            if (!bodyAllowed()) requestPermissions(new String[] {Manifest.permission.BODY_SENSORS}, 22);
+            else systemPage(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        });
+        row("息屏弹卡体验", "15 秒后测试，请盖屏", () -> {
+            if (!CardNotifier.canPost(this)) {
+                Toast.makeText(this, "请先开启通知", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            NightAlarm.previewAfter15s(this);
+            Toast.makeText(this, "请盖屏，15 秒后提醒", Toast.LENGTH_SHORT).show();
+            moveTaskToBack(true);
+        });
+        button("返回设置", this::finish);
+    }
+
+    private String status(boolean allowed) { return allowed ? "已授权" : "未开启"; }
+
+    private void systemPage(String action) {
+        Intent settings = new Intent(action);
+        if (Settings.ACTION_APP_NOTIFICATION_SETTINGS.equals(action))
+            settings.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+        else settings.setData(Uri.parse("package:" + getPackageName()));
+        try {
+            startActivity(settings);
+        } catch (RuntimeException unavailable) {
+            Toast.makeText(this, "手表系统未提供此设置入口", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void title(String label) {
+        TextView title = text(label, 24, Color.WHITE);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        content.addView(title, -2, px(44));
+    }
+
+    private void row(String label, String detail, Runnable action) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(px(24), px(10), px(24), px(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(px(25));
+        bg.setColor(palette.panel());
+        bg.setStroke(px(1), palette.tint(0x35));
+        card.setBackground(bg);
+        TextView heading = text(label + (draft == null ? "  ›" : ""), 23, Color.WHITE);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(heading);
+        card.addView(text(detail, 18, palette.accent));
+        card.setOnClickListener(v -> {
+            if (!"haptic".equals(page)) WatchChrome.tickHaptic(v, false);
+            action.run();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, px(84));
+        lp.bottomMargin = px(10);
+        content.addView(card, lp);
+    }
+
+    private TextView text(String value, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * scale);
+        view.setTextColor(color);
+        view.setIncludeFontPadding(false);
+        return view;
+    }
+
+    private void button(String label, Runnable action) {
+        WatchChrome.GlassButton button = new WatchChrome.GlassButton(this, scale, label,
+            palette.light, palette.strong, 0x66ffffff, palette.surface, 22);
+        button.setOnClickListener(v -> action.run());
+        content.addView(button, px(192), px(60));
+    }
+
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        return WatchChrome.handleRotaryScroll(scroll, scrollbar, event) || super.onGenericMotionEvent(event);
     }
 
     @Override protected void onPause() {
@@ -386,7 +267,5 @@ public final class SettingsActivity extends Activity {
         super.onPause();
     }
 
-    private int px(int base480) {
-        return Math.round(base480 * scale);
-    }
+    private int px(int n) { return Math.round(n * scale); }
 }

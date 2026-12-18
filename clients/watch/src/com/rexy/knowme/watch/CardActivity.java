@@ -204,7 +204,20 @@ public final class CardActivity extends Activity {
         applyThemeStyling();
         renderQuoteLines(currentQuoteText, currentAuthor);
         rebuildActionButtons();
-        startAutoDismissTimer();
+    }
+
+    private boolean timerStarted;
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && !timerStarted && footHint != null) {
+            timerStarted = true;
+            startAutoDismissTimer();
+        }
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) markInteracted();
+        return super.dispatchTouchEvent(event);
     }
 
     private void startAutoDismissTimer() {
@@ -579,6 +592,7 @@ public final class CardActivity extends Activity {
         float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
         if (axis == 0f) axis = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
         if (axis == 0f) return super.dispatchGenericMotionEvent(event);
+        markInteracted();
         int dir = axis < 0f ? 1 : -1;
         long now = android.os.SystemClock.uptimeMillis();
         if (reading.canScrollVertically(dir)) {

@@ -26,7 +26,6 @@ import com.rexy.knowme.watch.GuardianRules.Scene;
 import com.rexy.knowme.watch.GuardianRules.Wear;
 
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.List;
 
 /**
@@ -100,7 +99,7 @@ public final class GuardianService extends Service {
             }
             PendingIntent open = PendingIntent.getActivity(
                 this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-            String modeDesc = WatchStore.guardModeLabel(WatchStore.guardMode(this));
+            String modeDesc = WatchStore.guardModeLabel(this);
             Notification note = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_knowme_watch)
                 .setContentTitle("知我 · 守护中")
@@ -163,24 +162,16 @@ public final class GuardianService extends Service {
         else label = bpm >= threshold ? "在腕 · 静坐心率偏高" : "在腕 · 静坐平稳";
         WatchStore.saveLastCheck(this, wear == Wear.ON ? bpm : 0, label);
 
-        Calendar now = Calendar.getInstance();
-        int minutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
-        boolean night = NightWindow.contains(WatchStore.lateNightMinutes(this), minutes);
-        PowerManager pm = getSystemService(PowerManager.class);
-        boolean interactive = pm != null && pm.isInteractive();
-        boolean nightDue = night && interactive && WatchStore.lateNightEnabled(this)
-            && !WatchStore.hasLateNightFiredToday(this) && WatchStore.canTrigger(this, "late_night");
+        // Preserve sampling and the latest reading during quiet periods, but discard
+        // partial spike/recovery sequences so they cannot be replayed afterwards.
+        if (WatchStore.isQuiet(this)) {
+            rules.reset();
+            return;
+        }
         int previous = rules.previousActiveBpm();
-        Scene scene = rules.evaluate(wear, motion, bpm, threshold, continuous, night, interactive,
-            nightDue, WatchStore.anxietyEnabled(this));
+        Scene scene = rules.evaluate(wear, motion, bpm, threshold, continuous, WatchStore.anxietyEnabled(this));
         String key, theme, kicker;
         switch (scene) {
-            case NIGHT:
-                key = "late_night";
-                theme = WatchStore.THEME_MIDNIGHT;
-                kicker = WatchStore.formatMinutes(minutes)
-                    + (bpm > 0 ? " · " + bpm + " bpm" : "") + " · 夜深了";
-                break;
             case SPIKE:
                 key = "hr_spike";
                 theme = WatchStore.THEME_DEEP_SEA;
@@ -344,7 +335,7 @@ public final class GuardianService extends Service {
         private void onTimeout() {
             if (sampler != this) return;
             if (continuous) {
-                // No fresh heart-rate event. A night reminder can still be due.
+                // No fresh heart-rate event.
                 MAIN.postDelayed(timeout, SAMPLE_SECONDS * 1000L);
                 evaluate(wear, Motion.UNKNOWN, 0, true);
                 return;
@@ -354,8 +345,7 @@ public final class GuardianService extends Service {
             Log.i(TAG, "window done samples=" + heartRates.size() + " wear=" + wear + " motion=" + motion);
             evaluate(wear, motion, GuardianRules.median(heartRates), false);
             if (alive && WatchStore.isGuardianEnabled(GuardianService.this)) {
-                String mode = WatchStore.guardMode(GuardianService.this);
-                scheduleNextAlarm(GuardianService.this, WatchStore.guardIntervalMinutes(mode));
+                scheduleNextAlarm(GuardianService.this, WatchStore.guardIntervalMinutes(GuardianService.this));
             }
         }
 

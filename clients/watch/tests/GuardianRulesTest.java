@@ -13,52 +13,45 @@ public final class GuardianRulesTest {
 
     private static void checkMode(boolean continuous) {
         GuardianRules r = new GuardianRules();
-        check(r.evaluate(Wear.ON, Motion.STILL, 110, 100, continuous, true, true, true, true)
-            == Scene.NIGHT, "night takes priority");
-        check(r.evaluate(Wear.ON, Motion.UNKNOWN, 0, 100, continuous, true, true, true, false)
-            == Scene.NIGHT, "night independent of heart rate");
-        for (Wear wear : Wear.values()) {
+        for (Wear wear : new Wear[] {Wear.UNKNOWN, Wear.OFF}) {
             for (Motion motion : Motion.values()) {
                 for (int i = 0; i < 3; i++) {
-                    check(r.evaluate(wear, motion, 110, 100, continuous, true, false, true, true)
-                        == Scene.NONE, "never wake a noninteractive watch at night");
-                }
-                if (wear != Wear.ON) {
-                    check(r.evaluate(wear, motion, 110, 100, continuous, true, true, true, true)
+                    check(r.evaluate(wear, motion, 110, 100, continuous, true)
                         == Scene.NONE, "wear must be confirmed");
                 }
             }
         }
-        check(r.evaluate(Wear.ON, Motion.UNKNOWN, 110, 100, continuous, false, true, false, true)
+        check(r.evaluate(Wear.ON, Motion.UNKNOWN, 110, 100, continuous, true)
             == Scene.NONE, "missing motion data");
-        check(r.evaluate(Wear.ON, Motion.STILL, 110, 100, continuous, false, true, false, false)
+        check(r.evaluate(Wear.ON, Motion.STILL, 110, 100, continuous, false)
             == Scene.NONE, "disabled HR rule");
         if (continuous) {
             for (int i = 0; i < 2; i++) {
-                check(r.evaluate(Wear.ON, Motion.STILL, 110, 100, true, false, true, false, true)
+                check(r.evaluate(Wear.ON, Motion.STILL, 110, 100, true, true)
                     == Scene.NONE, "fewer than three consecutive samples");
                 r.reset();
             }
             for (int i = 0; i < 2; i++) {
-                check(r.evaluate(Wear.ON, Motion.STILL, 110, 100, true, false, true, false, true)
+                check(r.evaluate(Wear.ON, Motion.STILL, 110, 100, true, true)
                     == Scene.NONE, "first two after reset");
             }
         }
-        check(r.evaluate(Wear.ON, Motion.STILL, 100, 100, continuous, false, false, false, true)
+        check(r.evaluate(Wear.ON, Motion.STILL, 100, 100, continuous, true)
             == Scene.SPIKE, "threshold is inclusive in both modes");
         for (int[] pair : new int[][] {{75,85}, {95,80}, {106,99}, {115,100}, {110,0}, {100,92}}) {
-            check(r.evaluate(Wear.ON, Motion.ACTIVE, pair[0], 100, continuous, false, true, false, true)
+            check(r.evaluate(Wear.ON, Motion.ACTIVE, pair[0], 100, continuous, true)
                 == Scene.NONE, "motion suppressed");
-            Scene actual = r.evaluate(Wear.ON, Motion.STILL, pair[1], 100, continuous, false, true, false, false);
+            Scene actual = r.evaluate(Wear.ON, Motion.STILL, pair[1], 100, continuous, false);
             check(actual == (pair[1] == 92 ? Scene.RECOVERY : Scene.NONE), "drop " + Arrays.toString(pair));
         }
-        r.evaluate(Wear.ON, Motion.ACTIVE, 120, 100, continuous, false, true, false, true);
-        r.evaluate(Wear.OFF, Motion.UNKNOWN, 0, 100, continuous, false, true, false, true);
-        check(r.evaluate(Wear.ON, Motion.STILL, 80, 100, continuous, false, true, false, true)
+        r.evaluate(Wear.ON, Motion.ACTIVE, 120, 100, continuous, true);
+        r.evaluate(Wear.OFF, Motion.UNKNOWN, 0, 100, continuous, true);
+        check(r.evaluate(Wear.ON, Motion.STILL, 80, 100, continuous, true)
             == Scene.NONE, "off-wrist breaks recovery");
-        r.evaluate(Wear.ON, Motion.ACTIVE, 120, 100, continuous, false, true, false, true);
-        check(r.evaluate(Wear.ON, Motion.STILL, 80, 100, continuous, true, false, false, true)
-            == Scene.NONE, "no nighttime recovery with screen off");
+        r.evaluate(Wear.ON, Motion.ACTIVE, 120, 100, continuous, true);
+        r.reset();
+        check(r.evaluate(Wear.ON, Motion.STILL, 80, 100, continuous, true)
+            == Scene.NONE, "no delayed recovery after quiet period");
     }
 
     public static void main(String[] args) {

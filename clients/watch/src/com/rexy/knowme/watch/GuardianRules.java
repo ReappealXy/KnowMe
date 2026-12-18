@@ -7,7 +7,7 @@ import java.util.List;
 final class GuardianRules {
     enum Wear { UNKNOWN, OFF, ON }
     enum Motion { UNKNOWN, ACTIVE, STILL }
-    enum Scene { NONE, NIGHT, SPIKE, RECOVERY }
+    enum Scene { NONE, SPIKE, RECOVERY }
 
     private int previousActiveBpm;
     private int highCount;
@@ -31,17 +31,8 @@ final class GuardianRules {
     int previousActiveBpm() { return previousActiveBpm; }
 
     Scene evaluate(Wear wear, Motion motion, int bpm, int threshold, boolean continuous,
-                   boolean night, boolean interactive, boolean nightDue, boolean spikeEnabled) {
-        if (wear != Wear.ON || (night && !interactive)) {
-            reset();
-            return Scene.NONE;
-        }
-        // A time-based reminder needs confirmed wear and an interactive screen, not a pulse.
-        if (night && nightDue) {
-            reset();
-            return Scene.NIGHT;
-        }
-        if (bpm <= 0 || motion == Motion.UNKNOWN) {
+                   boolean spikeEnabled) {
+        if (wear != Wear.ON || bpm <= 0 || motion == Motion.UNKNOWN) {
             reset();
             return Scene.NONE;
         }

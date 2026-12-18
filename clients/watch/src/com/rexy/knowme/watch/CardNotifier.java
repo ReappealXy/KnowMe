@@ -16,12 +16,23 @@ import android.util.Log;
 final class CardNotifier {
     static final String TAG = "KnowMeWatch";
     static final String CHANNEL_ID = "knowme_watch_card_v1";
+    private static String channelId(Context ctx) {
+        String style = WatchStore.hapticStyle(ctx);
+        if (WatchStore.HAPTIC_DOUBLE.equals(style)) return CHANNEL_ID;
+        return "knowme_watch_card_" + style;
+    }
     static final int NOTIFY_ID = 4096;
     static final int DEMO_ID = 4097;
     private static final String QUIET_CHANNEL = "knowme_watch_missed_v1";
 
+    static boolean fullScreenAllowed(Context ctx) {
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        return Build.VERSION.SDK_INT < 34 || (nm != null && nm.canUseFullScreenIntent());
+    }
+
     static boolean canPost(Context ctx) {
-        return canPost(ctx, CHANNEL_ID);
+        // Respect an explicit block on the legacy vibrating channel as well.
+        return canPost(ctx, CHANNEL_ID) && canPost(ctx, channelId(ctx));
     }
 
     private static boolean canPost(Context ctx, String channelId) {
@@ -54,6 +65,7 @@ final class CardNotifier {
     private static boolean display(Context ctx, String scene, String kicker, String quoteId,
                                    String quoteText, String author, int triggerBpm,
                                    boolean dualMood, CardFlow flow) {
+        if (flow == CardFlow.LIVE && WatchStore.isQuiet(ctx)) return false;
         String resolvedTheme = WatchStore.resolveTheme(ctx, scene);
         if (flow.preview()) kicker = "预览 · " + kicker;
         Intent cardIntent = new Intent(ctx, CardActivity.class)
@@ -74,15 +86,19 @@ final class CardNotifier {
             NotificationManager nm = ctx.getSystemService(NotificationManager.class);
             if (flow != CardFlow.PREVIEW) {
                 if (nm == null || !canPost(ctx)) return false;
+                String channel = channelId(ctx);
+                String style = WatchStore.hapticStyle(ctx);
                 NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "知我治愈卡片", NotificationManager.IMPORTANCE_HIGH);
-                ch.setDescription("心率与深夜场景触发的全屏治愈短句卡片");
-                String hStyle = WatchStore.hapticStyle(ctx);
-                if (!WatchStore.HAPTIC_SILENT.equals(hStyle)) {
-                    ch.enableVibration(true);
-                    ch.setVibrationPattern(vibrationTimings(hStyle));
-                } else {
+                    channel, "知我 · " + WatchStore.hapticLabel(style), NotificationManager.IMPORTANCE_HIGH);
+                ch.setDescription("心率与夜间定时提醒");
+                // Android persists each channel's vibration settings after creation.
+                if (WatchStore.HAPTIC_SILENT.equals(style)) {
                     ch.enableVibration(false);
+                    ch.setSound(null, null);
+                } else {
+                    ch.enableVibration(true);
+                    ch.setVibrationPattern(WatchStore.HAPTIC_EXHALE.equals(style)
+                        ? new long[] {0, 120, 70, 90, 70, 60} : new long[] {0, 85, 85, 130});
                 }
                 ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(ch);
@@ -95,12 +111,13 @@ final class CardNotifier {
                 String body = quoteText.replace('\n', ' ');
                 if (author != null && !author.isEmpty()) body = body + " —— " + author;
 
-                Notification note = new Notification.Builder(ctx, CHANNEL_ID)
+                Notification note = new Notification.Builder(ctx, channel)
                     .setSmallIcon(R.drawable.ic_knowme_watch)
                     .setContentTitle(kicker)
                     .setContentText(body)
                     .setStyle(new Notification.BigTextStyle().bigText(body))
-                    .setCategory(Notification.CATEGORY_REMINDER)
+                    .setCategory(flow == CardFlow.DEMO || WatchStore.THEME_MIDNIGHT.equals(scene)
+                        ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setAutoCancel(true)
                     // A full-screen demo may be suppressed by the OS. In that case no
@@ -114,8 +131,8 @@ final class CardNotifier {
                 Log.i(TAG, "posted fullScreen card theme=" + resolvedTheme + " dual=" + dualMood);
             } else {
                 ctx.startActivity(cardIntent);
+                playCardHaptic(ctx);
             }
-            playCardHaptic(ctx);
             return true;
         } catch (RuntimeException e) {
             Log.w(TAG, "showCard failed: " + e.getClass().getSimpleName());
@@ -162,7 +179,10 @@ final class CardNotifier {
     }
 
     static void playCardHaptic(Context ctx) {
-        String hStyle = WatchStore.hapticStyle(ctx);
+        playCardHaptic(ctx, WatchStore.hapticStyle(ctx));
+    }
+
+    static void playCardHaptic(Context ctx, String hStyle) {
         if (WatchStore.HAPTIC_SILENT.equals(hStyle)) return;
         try {
             Vibrator vib = ctx.getSystemService(Vibrator.class);
@@ -179,12 +199,5 @@ final class CardNotifier {
                     -1));
             }
         } catch (RuntimeException ignored) {}
-    }
-
-    private static long[] vibrationTimings(String style) {
-        if (WatchStore.HAPTIC_EXHALE.equals(style)) {
-            return new long[] { 0, 120, 70, 90, 70, 60 };
-        }
-        return new long[] { 0, 85, 85, 130 };
     }
 }

@@ -9,6 +9,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Date;
@@ -85,23 +88,23 @@ final class WatchStore {
         sp(ctx).edit().putInt("card_timeout_sec", Math.max(0, seconds)).apply();
     }
     static String cardTimeoutLabel(int seconds) {
-        return seconds <= 0 ? "不自动退出（手动关闭）" : seconds + " 秒（超时收入状态栏）";
+        if (seconds <= 0) return "手动关闭";
+        if (seconds < 60) return seconds + " 秒";
+        return seconds / 60 + " 分" + (seconds % 60 == 0 ? "" : " " + seconds % 60 + " 秒");
     }
 
     static String guardMode(Context ctx) {
         return sp(ctx).getString("guard_mode", MODE_BALANCED);
     }
-    static void setGuardMode(Context ctx, String mode) {
-        sp(ctx).edit().putString("guard_mode", mode).apply();
+    static void setGuardInterval(Context ctx, int minutes, boolean continuous) {
+        sp(ctx).edit().putInt("guard_interval", minutes)
+            .putString("guard_mode", continuous ? MODE_SENSITIVE : MODE_BALANCED).apply();
     }
-    static String guardModeLabel(String mode) {
-        if (MODE_SAVER.equals(mode)) return "省电守护 · 每 10 分";
-        if (MODE_SENSITIVE.equals(mode)) return "全时敏锐 · 秒级盯防";
-        return "智能平衡 · 每 3 分";
+    static String guardModeLabel(Context ctx) {
+        return MODE_SENSITIVE.equals(guardMode(ctx)) ? "全时敏锐" : "每 " + guardIntervalMinutes(ctx) + " 分钟";
     }
-    static int guardIntervalMinutes(String mode) {
-        if (MODE_SAVER.equals(mode)) return 10;
-        return 3;
+    static int guardIntervalMinutes(Context ctx) {
+        return sp(ctx).getInt("guard_interval", MODE_SAVER.equals(guardMode(ctx)) ? 10 : 3);
     }
 
     static boolean anxietyEnabled(Context ctx) {
@@ -114,15 +117,13 @@ final class WatchStore {
     static boolean lateNightEnabled(Context ctx) {
         return sp(ctx).getBoolean("late_night_on", true);
     }
-    static void setLateNightEnabled(Context ctx, boolean v) {
-        sp(ctx).edit().putBoolean("late_night_on", v).apply();
+    static void setNight(Context ctx, int mins, boolean enabled) {
+        sp(ctx).edit().putBoolean("late_night_on", enabled).putInt("late_night_min", mins).apply();
+        NightAlarm.schedule(ctx);
     }
 
     static int lateNightMinutes(Context ctx) {
         return sp(ctx).getInt("late_night_min", 23 * 60 + 30);
-    }
-    static void setLateNightMinutes(Context ctx, int mins) {
-        sp(ctx).edit().putInt("late_night_min", mins).apply();
     }
     static String formatMinutes(int mins) {
         int h = (mins / 60) % 24;
@@ -165,8 +166,15 @@ final class WatchStore {
     static void setFontStyle(Context ctx, String style) {
         sp(ctx).edit().putString("font_style", style).apply();
     }
+    static String fontName(String font) {
+        if (FONT_SERIF.equals(font)) return "人文宋体";
+        if (FONT_ROUND.equals(font)) return "温润圆体";
+        return "极简黑体";
+    }
     static Typeface resolveTypeface(Context ctx, boolean bold) {
-        String f = fontStyle(ctx);
+        return resolveTypeface(fontStyle(ctx), bold);
+    }
+    static Typeface resolveTypeface(String f, boolean bold) {
         int weight = bold ? Typeface.BOLD : Typeface.NORMAL;
         if (FONT_SERIF.equals(f)) return Typeface.create(Typeface.SERIF, weight);
         if (FONT_ROUND.equals(f)) return Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -213,15 +221,20 @@ final class WatchStore {
     static int todayPushCount(Context ctx) {
         SharedPreferences p = sp(ctx);
         if (!todayKey().equals(p.getString("push_day", ""))) return 0;
-        return p.getInt("push_count", 0);
+        int count = p.getInt("push_count", 0);
+        // v1.0.5 charged its one nighttime pop-up against the heart-rate quota.
+        if (count > 0 && !p.getBoolean("counts_separate", false)) {
+            long prior = p.getLong("last_trigger_late_night", 0L);
+            if (prior > 0 && Instant.ofEpochMilli(prior).atZone(ZoneId.systemDefault())
+                    .toLocalDate().equals(LocalDate.now())) count--;
+        }
+        return count;
     }
 
     static boolean canTrigger(Context ctx, String sceneKey) {
         if (isQuiet(ctx)) return false;
         SharedPreferences p = sp(ctx);
-        String today = todayKey();
-        int count = today.equals(p.getString("push_day", "")) ? p.getInt("push_count", 0) : 0;
-        if (count >= dailyLimit(ctx)) return false;
+        if (todayPushCount(ctx) >= dailyLimit(ctx)) return false;
         long lastMs = p.getLong("last_trigger_" + sceneKey, 0L);
         long cooldownMs = cooldownMinutes(ctx) * 60_000L;
         return (System.currentTimeMillis() - lastMs) >= cooldownMs;
@@ -230,17 +243,50 @@ final class WatchStore {
     static void recordTrigger(Context ctx, String sceneKey, String theme) {
         SharedPreferences p = sp(ctx);
         String today = todayKey();
-        int count = today.equals(p.getString("push_day", "")) ? p.getInt("push_count", 0) : 0;
+        int count = todayPushCount(ctx);
         p.edit()
             .putInt("cursor_" + theme, nextCursor(p, theme))
             .putString("push_day", today)
+            .putBoolean("counts_separate", true)
             .putInt("push_count", count + 1)
             .putLong("last_trigger_" + sceneKey, System.currentTimeMillis())
             .apply();
     }
 
+    static List<QuietPeriod> quietPeriods(Context ctx) {
+        List<QuietPeriod> periods = new ArrayList<>();
+        try {
+            JSONArray data = new JSONArray(sp(ctx).getString("quiet_periods", "[]"));
+            for (int i = 0; i < data.length(); i++) {
+                JSONArray item = data.optJSONArray(i);
+                if (item == null) continue;
+                int start = item.optInt(0, -1), end = item.optInt(1, -1);
+                if (QuietPeriod.valid(start, end)) {
+                    periods.add(new QuietPeriod(start, end, item.optBoolean(2, false)));
+                }
+            }
+        } catch (JSONException ignored) {}
+        return periods;
+    }
+
+    static void setQuietPeriods(Context ctx, List<QuietPeriod> periods) {
+        JSONArray data = new JSONArray();
+        for (QuietPeriod p : periods) data.put(new JSONArray().put(p.start).put(p.end).put(p.enabled));
+        sp(ctx).edit().putString("quiet_periods", data.toString()).apply();
+    }
+
     static boolean isQuiet(Context ctx) {
-        return System.currentTimeMillis() < sp(ctx).getLong("quiet_until_ms", 0L);
+        return System.currentTimeMillis() < sp(ctx).getLong("quiet_until_ms", 0L)
+            || QuietPeriod.any(quietPeriods(ctx), NightWindow.minuteOfDay(ZonedDateTime.now()));
+    }
+
+    static void recordNight(Context ctx, long scheduledMs) {
+        SharedPreferences p = sp(ctx);
+        p.edit().putLong("last_trigger_late_night", scheduledMs)
+            .putInt("push_count", todayPushCount(ctx))
+            .putString("push_day", todayKey())
+            .putBoolean("counts_separate", true)
+            .putInt("cursor_" + THEME_MIDNIGHT, nextCursor(p, THEME_MIDNIGHT)).apply();
     }
 
     static void quietForNight(Context ctx) {
@@ -248,9 +294,9 @@ final class WatchStore {
         if (until > 0L) sp(ctx).edit().putLong("quiet_until_ms", until).apply();
     }
 
-    static boolean hasLateNightFiredToday(Context ctx) {
+    static boolean alreadyFired(Context ctx, ZonedDateTime scheduled) {
         // v1.0.1 also recorded this timestamp, so no data migration is necessary.
-        return NightWindow.sameNight(ZonedDateTime.now(), sp(ctx).getLong("last_trigger_late_night", 0L));
+        return NightWindow.sameNight(scheduled, sp(ctx).getLong("last_trigger_late_night", 0L));
     }
 
     static List<Quote> loadQuotes(Context ctx) {

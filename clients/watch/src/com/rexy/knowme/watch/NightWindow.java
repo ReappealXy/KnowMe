@@ -8,13 +8,30 @@ import java.time.ZonedDateTime;
 final class NightWindow {
     private static final int END_MINUTES = 4 * 60;
 
+    static int minuteOfDay(ZonedDateTime at) {
+        return at.getHour() * 60 + at.getMinute();
+    }
+
+    /** Use the next local calendar day, not elapsed 24h, across timezone/DST changes. */
+    static ZonedDateTime nextAlarm(ZonedDateTime now, int minute) {
+        LocalTime time = LocalTime.of(minute / 60, minute % 60);
+        ZonedDateTime target = now.toLocalDate().atTime(time).atZone(now.getZone());
+        return target.isAfter(now) ? target
+            : now.toLocalDate().plusDays(1).atTime(time).atZone(now.getZone());
+    }
+
+    // A delayed alarm must not replay after a quiet period or after a clock change.
+    static boolean onTime(long now, long due) {
+        return due > 0L && now >= due && now - due < 60_000L;
+    }
+
     static boolean contains(int startMinutes, int nowMinutes) {
         return startMinutes > END_MINUTES ? nowMinutes >= startMinutes || nowMinutes < END_MINUTES
                                           : nowMinutes >= startMinutes && nowMinutes < END_MINUTES;
     }
 
     static long quietUntil(ZonedDateTime now, int startMinutes) {
-        int minutes = now.getHour() * 60 + now.getMinute();
+        int minutes = minuteOfDay(now);
         // A notification can be reopened much later, even the following afternoon.
         if (!contains(startMinutes, minutes)) return 0L;
         return now.toLocalDate().plusDays(minutes < END_MINUTES ? 0 : 1)

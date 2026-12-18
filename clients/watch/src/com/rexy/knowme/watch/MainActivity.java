@@ -211,7 +211,7 @@ public final class MainActivity extends Activity {
         if (!body) message = "需授权身体传感器";
         else if (!notify) message = "请开启知我卡片通知";
         else if (running) message = WatchStore.isQuiet(this)
-            ? "今晚静默至 04:00" : WatchStore.lastMotionLabel(this);
+            ? "免打扰中 · 继续测心率" : WatchStore.lastMotionLabel(this);
         metaLine.setText(message);
         summaryLine.setText("阈值 ≥ " + WatchStore.hrThreshold(this)
             + " · 停留 " + (WatchStore.cardTimeoutSeconds(this) <= 0 ? "手动" : WatchStore.cardTimeoutSeconds(this) + "s")
@@ -235,6 +235,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        NightAlarm.schedule(this);
+        if (WatchStore.isGuardianEnabled(this) && !GuardianService.alive && bodyAllowed() && CardNotifier.canPost(this)) {
+            GuardianService.startGuardian(this);
+        }
         backdrop.startMotion();
         handler.removeCallbacks(uiTicker);
         uiTicker.run();
