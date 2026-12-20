@@ -25,6 +25,7 @@ import android.widget.TextView;
  * Shows ONLY the living heart ring, guardian state, live BPM, toggle button, and a single Settings entry.
  */
 public final class MainActivity extends Activity {
+    static final String EXTRA_STAY_HOME = "stay_home";
     private static final int REQ_GUARD_PERMS = 501;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -40,6 +41,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (WatchStore.launchAnimeFaceFirst(this)
+                && !getIntent().getBooleanExtra(EXTRA_STAY_HOME, false)
+                && getIntent().getStringExtra("demo_theme") == null) {
+            startActivity(new Intent(this, AnimeFaceActivity.class));
+        }
         Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
         scale = Math.min(bounds.width(), bounds.height()) / 480f;
 

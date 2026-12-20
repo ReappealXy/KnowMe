@@ -29,6 +29,7 @@ try {
 
     Invoke-WatchBuildTool "$tools\aapt2.exe" compile --dir "$PSScriptRoot\res" -o "$work\res.zip"
     Invoke-WatchBuildTool "$tools\aapt2.exe" link -o "$work\app.apk" -I $android `
+        -0 .mp4 `
         --java "$work\gen" `
         --manifest "$PSScriptRoot\AndroidManifest.xml" --min-sdk-version 30 --target-sdk-version 35 "$work\res.zip"
     $genSources = @(Get-ChildItem -LiteralPath "$work\gen" -File -Recurse -Filter '*.java' |

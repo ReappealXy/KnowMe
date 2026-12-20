@@ -200,6 +200,20 @@ final class WatchStore {
         sp(ctx).edit().putBoolean("crown_haptic", v).apply();
     }
 
+    static boolean animeFaceDark(Context ctx) {
+        return sp(ctx).getBoolean("anime_face_dark", false);
+    }
+    static void setAnimeFaceDark(Context ctx, boolean v) {
+        sp(ctx).edit().putBoolean("anime_face_dark", v).apply();
+    }
+
+    static boolean launchAnimeFaceFirst(Context ctx) {
+        return sp(ctx).getBoolean("launch_anime_first", false);
+    }
+    static void setLaunchAnimeFaceFirst(Context ctx, boolean v) {
+        sp(ctx).edit().putBoolean("launch_anime_first", v).apply();
+    }
+
     static int lastBpm(Context ctx) {
         return sp(ctx).getInt("last_bpm", 0);
     }

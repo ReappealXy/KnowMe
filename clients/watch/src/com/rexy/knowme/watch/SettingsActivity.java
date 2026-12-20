@@ -43,6 +43,7 @@ public final class SettingsActivity extends Activity {
         if ("haptic".equals(page)) draft = WatchStore.hapticStyle(this);
         if ("crown".equals(page)) draft = String.valueOf(WatchStore.crownHapticEnabled(this));
         if ("spike".equals(page)) draft = String.valueOf(WatchStore.anxietyEnabled(this));
+        if ("anime_boot".equals(page)) draft = String.valueOf(WatchStore.launchAnimeFaceFirst(this));
     }
 
     @Override protected void onResume() {
@@ -82,6 +83,9 @@ public final class SettingsActivity extends Activity {
 
     private void hub() {
         title("知我设置");
+        row("双马尾动态表盘", "30fps 眨眼动画 · 旋表冠切黑白", () ->
+            startActivity(new Intent(this, AnimeFaceActivity.class)));
+        row("启动直达表盘", WatchStore.launchAnimeFaceFirst(this) ? "已开启" : "已关闭", () -> open("anime_boot"));
         row("主题与字体", WatchStore.themeName(WatchStore.preferredTheme(this)) + " · "
             + WatchStore.fontName(WatchStore.fontStyle(this)), () -> open("style"));
         row("我的文案库", "查看与管理文案", () -> startActivity(new Intent(this, QuotesActivity.class)));
@@ -145,6 +149,10 @@ public final class SettingsActivity extends Activity {
             title("静坐心率异动");
             option("true", "开启", "静坐时达到阈值提醒");
             option("false", "关闭", "保留心率回落提醒");
+        } else if ("anime_boot".equals(page)) {
+            title("启动直达表盘");
+            option("true", "开启", "打开知我直接进入双马尾动态表盘");
+            option("false", "关闭", "打开知我先进入守护首页");
         } else {
             title("表冠刻度震感");
             option("true", "跟随系统", "转动表冠时使用系统触感");
@@ -153,6 +161,7 @@ public final class SettingsActivity extends Activity {
         button("保存设置", () -> {
             if ("haptic".equals(page)) WatchStore.setHapticStyle(this, draft);
             else if ("spike".equals(page)) WatchStore.setAnxietyEnabled(this, Boolean.parseBoolean(draft));
+            else if ("anime_boot".equals(page)) WatchStore.setLaunchAnimeFaceFirst(this, Boolean.parseBoolean(draft));
             else WatchStore.setCrownHapticEnabled(this, Boolean.parseBoolean(draft));
             finish();
         });
