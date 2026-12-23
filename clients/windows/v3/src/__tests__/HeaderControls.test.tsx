@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DatabaseBackup, FileInput, FileOutput } from "lucide-react";
 import { DateControl } from "../components/DateControl";
+import * as api from "../km";
 import { addLocalDays, parseLocalDate, weekdayLabel } from "../components/DayCalendar";
 import { ExportKey, type ExportKeyItem } from "../components/ExportKey";
 import { RangeControl } from "../components/RangeControl";
@@ -55,6 +56,24 @@ describe("date helpers", () => {
 });
 
 describe("DateControl", () => {
+  it("marks only dates with saved health records, including the selected day", async () => {
+    const request = vi.spyOn(api, "km").mockResolvedValueOnce({
+      ok: true, dates: ["2026-11-22", "2026-11-24"],
+    });
+    try {
+      renderDateControl();
+      const calendar = openCalendar();
+      expect(request).toHaveBeenCalledWith("/api/remote/mihealth/dates");
+      const marked = () => Array.from(
+        calendar.querySelectorAll(".lcd-cal .rdp-day.cal-health-data .rdp-day_button"),
+        (button) => button.textContent,
+      );
+      await waitFor(() => expect(marked()).toEqual(["22", "24"]));
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it("shows the date with its weekday and announces that it opens a calendar", () => {
     renderDateControl();
 
