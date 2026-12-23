@@ -96,6 +96,11 @@ class MiHealthSync:
 
         try:
             result = sync_mihealth_to_knowme(self.db, self.cache, days, on_import=importing)
+        except SystemExit as exc:
+            # mihealth-api uses SystemExit for unrecoverable auth failures.
+            # Letting it escape a daemon thread leaves the Future unresolved,
+            # so every client keeps reporting "fetching" forever.
+            result = {"ok": False, "error": f"MiHealth HTTP 401, sync process exited ({exc.code})"}
         except Exception as exc:
             result = {"ok": False, "error": str(exc)}
         with self._lock:

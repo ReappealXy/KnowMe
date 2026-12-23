@@ -67,3 +67,32 @@ def test_background_health_sync_is_immediate_shared_and_reports_final_result(tmp
 def test_health_login_and_cache_errors_are_distinct():
     assert "绑定" in bridge._sync_error({"reason":"mihealth_not_logged_in"}, "fetching")
     assert "导入" in bridge._sync_error({"reason":"raw_cache_db_missing"}, "importing")
+
+
+def test_background_sync_system_exit_is_reported_as_failed(tmp_path, monkeypatch):
+    def exit_sync(*args, **kwargs):
+        raise SystemExit(2)
+
+    monkeypatch.setattr(bridge, "sync_mihealth_to_knowme", exit_sync)
+    cfg = Settings(data_dir=tmp_path, db_path=tmp_path / "test.db", backup_dir=tmp_path,
+                   private_token="test-only", token_to_source={}, legacy_lifelog_db=None)
+    client = TestClient(create_private_app(cfg, start_worker=False))
+    client.headers["X-Token"] = cfg.private_token
+
+    job = client.post("/api/v1/mihealth/sync?background=true").json()["sync"]
+    for _ in range(100):
+        status = client.get("/api/v1/mihealth/status", params={"id": job["id"]}).json()["sync"]
+        if status["state"] != "running":
+            break
+        time.sleep(.01)
+    assert status["state"] == "failed"
+    assert status["error"] == bridge._sync_error({"error": "401"}, "fetching")
+
+
+def test_health_dates_endpoint_is_authenticated_and_empty_on_new_database(tmp_path):
+    cfg = Settings(data_dir=tmp_path, db_path=tmp_path / "test.db", backup_dir=tmp_path,
+                   private_token="test-only", token_to_source={}, legacy_lifelog_db=None)
+    client = TestClient(create_private_app(cfg, start_worker=False))
+    assert client.get("/api/v1/mihealth/dates").status_code == 401
+    client.headers["X-Token"] = cfg.private_token
+    assert client.get("/api/v1/mihealth/dates").json() == {"ok": True, "dates": []}

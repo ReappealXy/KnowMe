@@ -42,7 +42,7 @@ CONFIG_LISTS = {"blacklist_exes", "blacklist_domains", "blacklist_keywords"}
 DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 READ_REMOTE = re.compile(
     rf"(?:day/{DAY}|track/{DAY}|journal/{DAY}|map/background|places|trends|ui_config|status"
-    rf"|llm/config|mihealth/status|mihealth/browser/view)"
+    rf"|llm/config|mihealth/status|mihealth/dates|mihealth/browser/view)"
 )
 WRITE_REMOTE = re.compile(
     rf"(?:recompute/{DAY}|journal/{DAY}|places|overrides|llm/config|llm/test"

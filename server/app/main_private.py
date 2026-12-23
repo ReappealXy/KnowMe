@@ -166,6 +166,10 @@ def create_private_app(
             view = store.get_day_view(local_date)
         return view
 
+    @app.get("/api/v1/mihealth/dates", dependencies=[Depends(require_private_auth)])
+    def mihealth_dates() -> Dict[str, Any]:
+        return {"ok": True, "dates": store.get_mihealth_dates()}
+
     @app.get("/api/v1/track/{local_date}", dependencies=[Depends(require_private_auth)])
     def get_track(
         local_date: str,

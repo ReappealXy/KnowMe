@@ -1295,6 +1295,28 @@ class KnowMeDB:
         finally:
             conn.close()
 
+    def get_mihealth_dates(self) -> List[str]:
+        """Return local dates with at least one imported Xiaomi health record."""
+        conn = self.connect()
+        try:
+            dates = {
+                row["local_date"]
+                for row in conn.execute("SELECT DISTINCT local_date FROM sleep_records")
+            }
+            dates.update(
+                ms_to_local_date(row["ts_ms"], self.report_tz)
+                for row in conn.execute("SELECT DISTINCT ts_ms FROM health_timeseries")
+            )
+            dates.update(
+                ms_to_local_date(row["start_ms"], self.report_tz)
+                for row in conn.execute(
+                    "SELECT DISTINCT start_ms FROM workouts WHERE source='mihealth'"
+                )
+            )
+            return sorted(dates)
+        finally:
+            conn.close()
+
     def get_day_view(self, local_date: str) -> Dict[str, Any]:
         day_start, day_end = local_day_bounds_ms(local_date, self.report_tz)
         conn = self.connect()

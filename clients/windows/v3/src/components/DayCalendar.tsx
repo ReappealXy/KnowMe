@@ -268,6 +268,8 @@ interface CalendarDataProps {
   today: string;
   /** The first day with records, or `null` before the first record. */
   dataStartDate: string | null;
+  /** Dates with saved Xiaomi health records, used to mark the header calendar. */
+  healthDates?: string[];
 }
 
 interface DayCalendarProps extends CalendarDataProps {
@@ -276,12 +278,20 @@ interface DayCalendarProps extends CalendarDataProps {
   onSelect: (date: string) => void;
 }
 
-export function DayCalendar({ selected, onSelect, ...data }: DayCalendarProps) {
+export function DayCalendar({ selected, onSelect, healthDates = [], ...data }: DayCalendarProps) {
   const selectedDate = parseLocalDate(selected) ?? parseLocalDate(data.today) ?? new Date();
   return (
     <CalendarFrame initialMonth={selectedDate} {...data}>
       {(shared) => (
-        <DayPicker {...shared} mode="single" required selected={selectedDate} onSelect={(date) => onSelect(formatLocalDate(date))} />
+        <DayPicker
+          {...shared}
+          mode="single"
+          required
+          selected={selectedDate}
+          onSelect={(date) => onSelect(formatLocalDate(date))}
+          modifiers={{ hasHealthData: healthDates.map((value) => parseLocalDate(value)).filter((date): date is Date => date !== null) }}
+          modifiersClassNames={{ hasHealthData: "cal-health-data" }}
+        />
       )}
     </CalendarFrame>
   );

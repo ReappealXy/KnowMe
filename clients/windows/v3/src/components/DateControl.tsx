@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { km } from "../km";
 import { DayCalendar, addLocalDays, spokenDate, weekdayLabel } from "./DayCalendar";
 import { usePixelSnap, usePopover } from "./usePopover";
 import "./HeaderControls.css";
@@ -15,10 +17,20 @@ interface DateControlProps {
 
 /** The 概览 / 后台 header date key: [‹][date ⌄][›], a 今天 key on a past day, and the calendar popover. */
 export function DateControl({ value, today, dataStartDate, onChange }: DateControlProps) {
+  const [healthDates, setHealthDates] = useState<string[]>([]);
   const { open, toggle, closeToTrigger, rootRef, triggerRef } = usePopover();
   const snap = usePixelSnap(open, rootRef, "start");
   const isToday = value >= today;
   const atStart = dataStartDate === null || value <= dataStartDate;
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    void km<{ok?: boolean; dates?: string[]}>("/api/remote/mihealth/dates")
+      .then((reply) => { if (live) setHealthDates(reply?.ok && Array.isArray(reply.dates) ? reply.dates : []); })
+      .catch(() => { if (live) setHealthDates([]); });
+    return () => { live = false; };
+  }, [open]);
 
   // A step key that reaches the end of the range turns disabled (and the 今天 key goes on today), which
   // would drop focus; hand it to the date key instead.
@@ -78,6 +90,7 @@ export function DateControl({ value, today, dataStartDate, onChange }: DateContr
             selected={value}
             today={today}
             dataStartDate={dataStartDate}
+            healthDates={healthDates}
             onSelect={(date) => {
               closeToTrigger();
               onChange(date);
