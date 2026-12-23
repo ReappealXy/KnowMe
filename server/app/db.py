@@ -1061,10 +1061,17 @@ class KnowMeDB:
                     conn.execute("ROLLBACK;")
                     return False
 
-                for pt_id in outlier_ids:
-                    conn.execute(
-                        "UPDATE location_points SET is_outlier=1 WHERE id=?", (pt_id,)
-                    )
+                # Flags are derived from the entire day; late fixes may vindicate
+                # a point previously marked as drift. Never edit the measurements.
+                start, end = local_day_bounds_ms(local_date, self.report_tz)
+                conn.execute(
+                    "UPDATE location_points SET is_outlier=0 WHERE ts_ms>=? AND ts_ms<? AND is_outlier=1",
+                    (start, end),
+                )
+                conn.executemany(
+                    "UPDATE location_points SET is_outlier=1 WHERE id=? AND ts_ms>=? AND ts_ms<?",
+                    ((pt_id, start, end) for pt_id in outlier_ids),
+                )
 
                 conn.execute("DELETE FROM spatial_segments WHERE local_date=?", (local_date,))
                 for seg in segments:

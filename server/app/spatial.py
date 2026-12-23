@@ -16,6 +16,74 @@ if TYPE_CHECKING:
 LOW_PRIORITY_POI_KEYWORDS = ("24小时自助", "ATM", "停车场", "出入口", "东门", "西门", "南门", "北门", "公厕")
 
 
+def _distance(a: Dict[str, Any], b: Dict[str, Any]) -> float:
+    return haversine_m(a["gcj_lat"], a["gcj_lon"], b["gcj_lat"], b["gcj_lon"])
+
+
+def _network_fix(pt: Dict[str, Any]) -> bool:
+    return pt.get("loc_type") in (2, 4, 5, 6, 9, 12)
+
+
+def _weak_fix(pt: Dict[str, Any]) -> bool:
+    return _network_fix(pt) or (pt.get("acc_m") or 0) >= 40
+
+
+def _drift_candidate(pt: Dict[str, Any]) -> bool:
+    # A degraded GPS fix can also carry a stale non-zero speed.
+    limit = 4.0 if (pt.get("acc_m") or 0) >= 80 else 1.5
+    return _weak_fix(pt) and (pt.get("speed_mps") or 0) <= limit
+
+
+def _stationary_jump_end(points: List[Dict[str, Any]], start: int, before: Dict[str, Any]) -> int:
+    """Skip an isolated cluster of repeated indoor fixes only after a return."""
+    first = points[start]
+    if not _drift_candidate(first):
+        return start
+    if first["ts_ms"] - before["ts_ms"] > 90_000 or _distance(before, first) < 180:
+        return start
+    end = start + 1
+    while end < len(points):
+        pt = points[end]
+        if not _drift_candidate(pt) or _distance(first, pt) > 55:
+            break
+        if pt["ts_ms"] - first["ts_ms"] > 180_000:
+            return start
+        end += 1
+    if end == len(points):
+        return start
+    after = points[end]
+    if (after["ts_ms"] - points[end - 1]["ts_ms"] <= 180_000
+            and _distance(before, after) <= 100 and _distance(first, after) >= 180
+            and max(before.get("speed_mps") or 0, after.get("speed_mps") or 0) < 4.8):
+        return end
+    return start
+
+
+def _break_trip(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """Leave an explicit gap rather than charge a doubtful shortcut as travel."""
+    seconds = (b["ts_ms"] - a["ts_ms"]) / 1000.0
+    if seconds > 180:
+        return True
+    meters = _distance(a, b)
+    if meters <= 120:
+        return False
+    # Allow for both accuracy radii. Fast, consistent GPS samples (e.g. rail)
+    # are not evidence of drift just because the distance is large.
+    net = meters - (a.get("acc_m") or 0) - (b.get("acc_m") or 0)
+    speed = max(a.get("speed_mps") or 0, b.get("speed_mps") or 0)
+    weak = _weak_fix(a) or _weak_fix(b)
+    speed_limit = 80 if weak else max(80, speed * 1.6)
+    if net > speed_limit * seconds:
+        return True
+    if seconds > 90 and net > 400 and speed < 2 and all(
+        p.get("speed_mps") is not None for p in (a, b)
+    ):
+        return True
+    if weak:
+        return net > max(90, max(2.0, speed * 1.6) * seconds)
+    return False
+
+
 def detect_outliers_and_clean(points: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[int]]:
     """Filter lagging coarse cell-tower snapbacks & bidirectional hairpin spikes."""
     if not points:
@@ -28,8 +96,10 @@ def detect_outliers_and_clean(points: List[Dict[str, Any]]) -> Tuple[List[Dict[s
 
     for pt in points:
         acc = float(pt["acc_m"]) if pt.get("acc_m") is not None else 25.0
-        has_alt = pt.get("alt_m") is not None
+        # Network fixes can carry a placeholder altitude of zero. A GPS fix
+        # near sea level, on the other hand, is perfectly legitimate.
         loc_type = pt.get("loc_type")
+        has_alt = pt.get("alt_m") is not None and (loc_type == 1 or pt["alt_m"] != 0)
 
         # Extreme coarse cell-tower fix (>120m)
         if acc > 120.0 or (loc_type == 6 and acc > 80.0):
@@ -38,20 +108,19 @@ def detect_outliers_and_clean(points: List[Dict[str, Any]]) -> Tuple[List[Dict[s
 
         is_high_trust = (acc <= 18.0) or (has_alt and acc <= 25.0) or (loc_type in (1, 5) and acc <= 25.0)
 
-        # Source-priority lock: if we had a high-trust satellite/Wi-Fi fix within 90s,
-        # reject sudden coarse cell-tower fallback (alt is None and acc >= 30m) jumping > 120m!
+        # Preserve the legacy filter for records without a source. For known
+        # sources wait for the return below; a genuine new destination is not
+        # an outlier just because the first indoor fix is weak.
         if (
-            not is_high_trust
+            loc_type is None
+            and not is_high_trust
             and not has_alt
             and acc >= 30.0
             and last_good_sat_ts is not None
             and last_good_pt is not None
             and 0 <= (pt["ts_ms"] - last_good_sat_ts) <= 90_000
         ):
-            jump_m = haversine_m(
-                last_good_pt["gcj_lat"], last_good_pt["gcj_lon"], pt["gcj_lat"], pt["gcj_lon"]
-            )
-            if jump_m > 120.0:
+            if _distance(last_good_pt, pt) > 120:
                 outlier_ids.append(int(pt["id"]))
                 continue
 
@@ -60,20 +129,25 @@ def detect_outliers_and_clean(points: List[Dict[str, Any]]) -> Tuple[List[Dict[s
             last_good_pt = pt
         stage1.append(pt)
 
-    # Pass 2: Bidirectional A -> B -> C hairpin spike filter
+    # Pass 2: check repeated stale coordinates before single-point spikes.
     cleaned: List[Dict[str, Any]] = []
     n = len(stage1)
     i = 0
     while i < n:
         if 0 < i < n - 1 and cleaned:
             a = cleaned[-1]
+            end = _stationary_jump_end(stage1, i, a)
+            if end > i:
+                outlier_ids.extend(int(pt["id"]) for pt in stage1[i:end])
+                i = end
+                continue
             b = stage1[i]
             c = stage1[i + 1]
             dt_ab = max(1.0, (b["ts_ms"] - a["ts_ms"]) / 1000.0)
             dt_bc = max(1.0, (c["ts_ms"] - b["ts_ms"]) / 1000.0)
-            d_ab = haversine_m(a["gcj_lat"], a["gcj_lon"], b["gcj_lat"], b["gcj_lon"])
-            d_bc = haversine_m(b["gcj_lat"], b["gcj_lon"], c["gcj_lat"], c["gcj_lon"])
-            d_ac = haversine_m(a["gcj_lat"], a["gcj_lon"], c["gcj_lat"], c["gcj_lon"])
+            d_ab = _distance(a, b)
+            d_bc = _distance(b, c)
+            d_ac = _distance(a, c)
             v_ab = d_ab / dt_ab
             v_bc = d_bc / dt_bc
 
@@ -248,6 +322,11 @@ def _match_vehicle_core(
     if len(fast) < 3:
         return None
     first, last = fast[0], fast[-1]
+    # Sustained travel above 162 km/h is not a reliable candidate for driving
+    # directions. Keep those observations, including long straight rail tracks.
+    if any(all((p.get("speed_mps") or 0) > 45 for p in points[i:i + 3])
+           for i in range(first, last - 1)):
+        return None
     snapped = amap.grasp_driving_road(points[first:last + 1])
     if not snapped or len(snapped[0]) < 2:
         return None
@@ -271,7 +350,12 @@ def _match_vehicle_core(
     start, finish = join(first, 1), join(last, -1)
     if not start or not finish or finish[0] - start[0] < 2 or finish[1] <= start[1]:
         return None
-    path = raw[:start[0]] + road[start[1]:finish[1]+1] + raw[finish[0]+1:]
+    core = road[start[1]:finish[1]+1]
+    observed = raw[start[0]:finish[0]+1]
+    longest = max(meters(a, b) for a, b in zip(observed, observed[1:]))
+    if any(meters(a, b) > max(250, longest * 2) for a, b in zip(core, core[1:])):
+        return None
+    path = raw[:start[0]] + core + raw[finish[0]+1:]
     return path, round(sum(meters(a, b) for a, b in zip(path, path[1:])), 1)
 
 
@@ -347,7 +431,10 @@ def compute_day_spatial_segments(
         conn.close()
 
     cleaned, outlier_ids = detect_outliers_and_clean(points)
-    day_pts = [p for p in cleaned if day_start <= p["ts_ms"] < day_end]
+    # Padding supplies context only. Never publish flags for a neighbouring day.
+    day_ids = {p["id"] for p in points if day_start <= p["ts_ms"] < day_end}
+    outlier_ids = [pid for pid in outlier_ids if pid in day_ids]
+    day_pts = [p for p in cleaned if p["id"] in day_ids]
     if not day_pts:
         return db.publish_spatial_day(local_date, expected_rev, [], outlier_ids)
 
@@ -368,8 +455,7 @@ def compute_day_spatial_segments(
 
         for k in range(1, len(run_pts)):
             p_prev, p_cur = run_pts[k - 1], run_pts[k]
-            dt_s = (p_cur["ts_ms"] - p_prev["ts_ms"]) / 1000.0
-            if dt_s > 180.0:
+            if _break_trip(p_prev, p_cur):
                 sub_runs.append([p_cur])
             else:
                 sub_runs[-1].append(p_cur)
@@ -445,7 +531,7 @@ def compute_day_spatial_segments(
             if idx_r < len(sub_runs) - 1:
                 g_start = int(srun[-1]["ts_ms"])
                 g_end = int(sub_runs[idx_r + 1][0]["ts_ms"])
-                if g_end - g_start > 180_000:
+                if g_end > g_start:
                     reason = (
                         "stationary_power_save"
                         if _has_stationary_heartbeat(g_start, g_end)
