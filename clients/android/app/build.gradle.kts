@@ -31,8 +31,8 @@ android {
         applicationId = "com.rexy.knowme"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.7.0"
+        versionCode = 11
+        versionName = "1.7.1"
 
         val amapKey = localProps.getProperty("AMAP_ANDROID_KEY", "")
         val defaultUrl = localProps.getProperty("DEFAULT_SERVER_URL", "")

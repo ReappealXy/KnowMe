@@ -52,6 +52,24 @@ class MobileCacheTest {
         assertEquals(MobileCache.Entry("data", "v2", 8), cache.read("one", week))
     }
 
+    @Test fun failedReplacementKeepsPreviousPartsAndAllowsNextWrite() {
+        cache.put("one", week, "original", "v1", 1)
+        val file = context.getDatabasePath("knowme_mobile_cache.db")
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            // Fail after the old entry has been replaced and the first new part inserted.
+            db.execSQL("""CREATE TRIGGER fail_second_part BEFORE INSERT ON parts
+                WHEN NEW.part_no = 1 BEGIN SELECT RAISE(ABORT, 'test write error'); END""")
+            try {
+                cache.put("one", week, "x".repeat(300_000), "v2", 2)
+            } finally {
+                db.execSQL("DROP TRIGGER fail_second_part")
+            }
+        }
+        assertEquals(MobileCache.Entry("original", "v1", 1), cache.read("one", week))
+        cache.put("one", week, "updated", "v3", 3)
+        assertEquals(MobileCache.Entry("updated", "v3", 3), cache.read("one", week))
+    }
+
     @Test fun deletingRoutesAlsoForgetsMixedTimelinesAndLeavesHealthAlone() {
         val routeKeys = listOf(timeline, "dates", "history/2026-12-20", "history/2026-12-20?days=7")
         for (key in routeKeys + listOf(week, "health/dates")) {

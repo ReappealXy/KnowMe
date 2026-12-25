@@ -59,7 +59,7 @@ internal class MobileCache(
         if (payload.length > MAX_BODY_BYTES) return
         val bytes = payload.toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BODY_BYTES || bytes.size > maxBytes) return
-        update {
+        store.update {
             transaction {
                 val id = replaceOrThrow("entries", null, ContentValues().apply {
                     put("account", account)
@@ -84,7 +84,7 @@ internal class MobileCache(
     }
 
     fun touch(account: String, path: String, etag: String?, checkedAt: Long) {
-        update {
+        store.update {
             execSQL("""UPDATE entries SET checked_at = ?, etag = COALESCE(?, etag)
                        WHERE account = ? AND path = ?""", arrayOf(checkedAt, etag, account, path))
         }
@@ -120,15 +120,6 @@ internal class MobileCache(
 
     internal fun close() = synchronized(store) { store.close() }
 
-    // A failed cache write must not discard a successful network response.
-    private inline fun update(work: SQLiteDatabase.() -> Unit) {
-        try {
-            synchronized(store) { store.writableDatabase.work() }
-        } catch (_: SQLiteException) {
-            // A full disk can prevent caching. Continue with the live result.
-        }
-    }
-
     private fun trim(db: SQLiteDatabase) {
         val keep = db.rawQuery("SELECT byte_count FROM entries ORDER BY checked_at DESC, id DESC", null).use { c ->
             var bytes = 0L
@@ -147,6 +138,17 @@ internal class MobileCache(
 
     private class Store(context: Context) : SQLiteOpenHelper(context, "knowme_mobile_cache.db", null, 1) {
         val owner = WeakReference(context)
+
+        // Keep the same Store lock as reads and deletes. ART rejected the DEX generated
+        // for an inline synchronized block inside a SQLiteException handler on Android 15.
+        @Synchronized
+        fun update(work: SQLiteDatabase.() -> Unit) {
+            try {
+                writableDatabase.work()
+            } catch (_: SQLiteException) {
+                // A full disk can prevent caching. Continue with the live result.
+            }
+        }
 
         override fun onConfigure(db: SQLiteDatabase) {
             db.setForeignKeyConstraintsEnabled(true)
