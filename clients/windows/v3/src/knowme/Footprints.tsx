@@ -5,12 +5,14 @@ import { Action, Blank, Panel, Readings, Switches, reason, request, useRead } fr
 import { clock, duration, spanText, type RemoteDay, type Stay } from "./day";
 import { PlaceSummary, isStop } from "./PlaceSummary";
 import { MapCanvas } from "./MapCanvas";
-import { clamp, type Route } from "./mapGeometry";
+import { clamp, type Feature, type Route } from "./mapGeometry";
 export { locate } from "./mapGeometry";
 
-function Player({ path, selected }: {path:string; selected?: Stay}) {
-  const route = useRead<Route>(path);
-  const features = route.value?.features ?? [];
+const emptyRoute: Feature[] = [];
+
+function Player({ date, features, selected, active }: {
+  date:string; features:Feature[]; selected?: Stay; active:boolean;
+}) {
   const [playing,setPlaying] = useState(false);
   const [speed,setSpeed] = useState(1);
   const [ts,setTs] = useState(0);
@@ -18,10 +20,17 @@ function Player({ path, selected }: {path:string; selected?: Stay}) {
   const last = features[features.length - 1]?.properties.end_ms ?? 0;
   const cursor = clamp(ts,first,last);
   useEffect(() => {
+    setTs(0);
+    setPlaying(false);
+  },[date]);
+  useEffect(() => {
+    if (!active || !last) setPlaying(false);
+  },[active,last]);
+  useEffect(() => {
     if (selected != null) { setPlaying(false); setTs(selected.start_ms); }
   },[selected]);
   useEffect(() => {
-    if (!playing || !last) return;
+    if (!playing || !last || !active) return;
     let prev = performance.now();
     const id = window.setInterval(() => {
       const now = performance.now(), delta = (now - prev) * speed / 16000;
@@ -29,12 +38,10 @@ function Player({ path, selected }: {path:string; selected?: Stay}) {
       setTs(t => Math.min(last, Math.max(first,t) + (last-first) * delta));
     }, 40);
     return () => window.clearInterval(id);
-  },[playing,speed,first,last]);
+  },[playing,speed,first,last,active]);
   useEffect(() => { if (cursor >= last) setPlaying(false); },[cursor,last]);
-  if (route.error) return <Blank>{route.error}<button className="button" onClick={route.reload}>重试</button></Blank>;
-  if (!features.length) return <Blank>{route.pending ? "正在读取轨迹…" : "当天暂无轨迹"}</Blank>;
-  return <>
-    <MapCanvas features={features} ts={cursor} selected={selected} seek={t => {setPlaying(false);setTs(t);}} />
+  return <div style={{display:features.length ? "contents" : "none"}}>
+    <MapCanvas active={active} date={date} features={features} ts={cursor} selected={selected} seek={t => {setPlaying(false);setTs(t);}} />
     <div className="km-row">
       <button className="button" onClick={() => {
         if (cursor >= last) setTs(first); setPlaying(!playing);
@@ -45,7 +52,7 @@ function Player({ path, selected }: {path:string; selected?: Stay}) {
       <button className="panel-link" onClick={() => setSpeed(speed === 4 ? 1 : speed * 2)}>{speed}×</button>
     </div>
     <small>行程按起止时间估算进度，定位空白时段不显示光点。</small>
-  </>;
+  </div>;
 }
 
 function Stop({ row, date, reload, seek }: {row:Stay; date:string; reload:()=>void; seek:(row:Stay)=>void}) {
@@ -95,12 +102,18 @@ function Stop({ row, date, reload, seek }: {row:Stay; date:string; reload:()=>vo
   </div>;
 }
 
-export function Footprints({remote,date,reload}: {remote?:RemoteDay;date:string;reload:()=>void}) {
+export function Footprints({date,active}: {date:string; active:boolean}) {
   const [mode,setMode]=useState<"matched"|"observed">("matched");
-  const [selected,seek]=useState<Stay>();
-  const rows=remote?.spatial_segments || [];
+  const [selection,setSelection]=useState<{date:string; row:Stay}>();
+  useEffect(() => setSelection(undefined), [date]);
+  const seek = (row: Stay) => setSelection({date,row});
+  const day = useRead<RemoteDay>("/api/remote/day/"+date,false,!active);
+  const rows=day.value?.spatial_segments || [];
   const trips=rows.filter(r => r.seg_type === "trip");
   const path="/api/remote/track/" + date + "?view=" + mode + "&fmt=geojson&coord=";
+  const route = useRead<Route>(path+"gcj02",false,!active);
+  const reload = () => { day.reload(); route.reload(); };
+  const features = route.value?.features ?? emptyRoute;
   const exportTrack = async () => {
     const geo = await request<Route>(path+"wgs84");
     const segments = geo.features.flatMap(({geometry:g}) => g.type === "LineString"
@@ -111,21 +124,28 @@ export function Footprints({remote,date,reload}: {remote?:RemoteDay;date:string;
         date+"</name>"+segments.join("")+"</trk></gpx>"});
   };
   return <>
+    {day.error && <div className="km-row warning" role="alert">
+      <span>私人服务器暂不可用。{day.error}{day.value && " · 显示上次读取的数据"}</span>
+      <button className="button" disabled={day.pending} onClick={reload}>重试</button>
+    </div>}
     <Readings values={[
       ["行程距离", (trips.reduce((m,r) => m+(r.distance_m || 0),0)/1000).toFixed(2)+" km"],
       ["出行", trips.length+" 段"],["停留", rows.filter(isStop).length+" 次"]
     ]}/>
-    {remote && <PlaceSummary rows={rows} date={date} select={r => seek({...r})}/>}
+    {active && day.value && <PlaceSummary key={date} rows={rows} date={date} select={r => seek({...r})}/>}
     <Panel title="足迹地图" actions={<>
       <Switches options={{matched:"道路纠偏",observed:"原始路线"}} value={mode} onChange={setMode} label="轨迹显示方式" />
       <Action onClick={exportTrack} disabled={!trips.length}>导出 GPX</Action>
     </>}>
-      {remote ? <Player key={mode+JSON.stringify(rows.map(r=>r.place_name))} path={path+"gcj02"} selected={selected} /> :
-        <Blank>连接私人服务器后可查看手机轨迹</Blank>}
+      {route.error && <Blank>{route.error}{features.length > 0 && " · 显示上次读取的路线"}
+        <button className="button" onClick={route.reload}>重试</button></Blank>}
+      {!features.length && !route.error && <Blank>{route.pending ? "正在读取轨迹…" : "当天暂无轨迹"}</Blank>}
+      <Player date={date} active={active} features={features}
+        selected={selection?.date === date ? selection.row : undefined}/>
     </Panel>
-    <Panel title="行程与停留">
+    <Panel key={date} title="行程与停留">
       {rows.length ? rows.map(row => <Stop key={row.start_ms} row={row} date={date} reload={reload} seek={seek} />)
-        : <Blank>没有行程或停留记录</Blank>}
+        : <Blank>{day.pending ? "正在读取记录…" : "没有行程或停留记录"}</Blank>}
     </Panel>
   </>;
 }

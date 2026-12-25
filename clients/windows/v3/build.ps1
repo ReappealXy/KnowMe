@@ -45,5 +45,5 @@ try {
     if (-not $Iscc) { $Iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
     & $Iscc /Q "/DStage=$Stage" "/DOutput=$Out" "KnowMe3.iss"
     if ($LASTEXITCODE) { throw "Installer build failed" }
-    Get-FileHash -Algorithm SHA256 "$Out\KnowMe-Setup-v3.0.2-x64.exe"
+    Get-FileHash -Algorithm SHA256 "$Out\KnowMe-Setup-v3.0.3-x64.exe"
 } finally { Pop-Location }

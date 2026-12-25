@@ -21,11 +21,14 @@ def check():
         url = urlsplit(request.url)
         assert request.url.startswith(ORIGIN + "/")
         assert READ not in request.url and PRIVATE not in request.url
-        if url.path == API:
+        if url.path == API or url.path in ("/api/v1/mobile/access-token/health", "/api/v1/mobile/access-token/life"):
             assert not url.query and not request.post_data
             assert request.headers["x-token"] == PRIVATE
             assert "cookie" not in request.headers
             methods.append(request.method)
+            if url.path != API:
+                scope = url.path.rsplit("/", 1)[1]
+                return route.fulfill(json={"ok": True, "token": "km_" + scope + "_" + "a"*43, "revoked": True})
             return route.fulfill(json=response)
         if url.path == "/":
             return route.fulfill(path=WEB / "index.html")
@@ -96,10 +99,19 @@ def check():
         }""")
         expect(status).to_contain_text("无法再次查看")
         expect(code).to_be_empty()
+        for scope in ("health", "life"):
+            page.select_option("#scope", scope)
+            generate.click()
+            expect(code).to_have_text("km_" + scope + "_" + "a"*43)
+            page.select_option("#scope", "route")
+            expect(code).to_be_empty()
+            page.select_option("#scope", scope)
+            revoke.click()
+            expect(status).to_contain_text("已撤销")
         page.evaluate("localStorage.clear()")
         generate.click()
         expect(status).to_contain_text("登录")
-        assert methods == ["POST", "POST", "DELETE", "DELETE", "POST", "POST"]
+        assert methods == ["POST", "POST", "DELETE", "DELETE", "POST", "POST"] + ["POST","DELETE"]*2
         assert READ not in "".join(messages) and PRIVATE not in "".join(messages)
         assert not errors
         browser.close()

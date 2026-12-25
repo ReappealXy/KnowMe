@@ -16,6 +16,7 @@ requests = [
 ]
 requests = [("/api/local/" + path, body) for path, body in requests]
 requests.append(("/api/remote/mihealth/dates", None))
+requests.extend([("/api/remote/mobile-journal/" + day, body) for body in (None, note)])
 data = "".join(json.dumps(dict(path=path, body=body), ensure_ascii=False) + "\n"
                for path, body in requests)
 result = subprocess.run(
@@ -27,10 +28,11 @@ if result.returncode or result.stderr:
 replies = list(map(json.loads, result.stdout.splitlines()))
 if len(replies) != len(requests):
     raise RuntimeError("Unexpected response count from packaged companion")
-state, config, pause, resume, hud, next_state, pc, save, conflict, read, erase, dates = replies
+state, config, pause, resume, hud, next_state, pc, save, conflict, read, erase, dates, mobile_read, mobile_write = replies
 checks = {
     # In self-test mode a recognized route stops at the offline check, before any network I/O.
     "health_dates_route": dates.get("offline") is True,
+    "mobile_journal_routes": mobile_read.get("offline") is True and mobile_write.get("offline") is True,
     "isolated_startup": state["ok"] and not state["extension_listening"] and not state["paused"],
     "pause_resume": pause["paused"] and pause["paused_until_s"] > 0 and not resume["paused"],
     "settings": hud["ok"] and not next_state["hud_enabled"],

@@ -1,11 +1,11 @@
-﻿; Preserve the original KnowMe identity and per-user install path on every upgrade.
+; Preserve the original KnowMe identity and per-user install path on every upgrade.
 [Setup]
 AppId={{8E94A2F1-4D2C-49B8-9A71-3F5D28C10E20}
 AppName=KnowMe
-AppVersion=3.0.2
+AppVersion=3.0.3
 AppPublisher=KnowMe Project
 AppPublisherURL=https://github.com/ReappealXy/KnowMe
-VersionInfoVersion=3.0.2.0
+VersionInfoVersion=3.0.3.0
 DefaultDirName={localappdata}\Programs\KnowMe
 DefaultGroupName=KnowMe
 UsePreviousAppDir=yes
@@ -23,7 +23,7 @@ WizardSmallImageFile=..\assets\wizard_small.bmp
 Compression=lzma2/fast
 SolidCompression=yes
 OutputDir={#Output}
-OutputBaseFilename=KnowMe-Setup-v3.0.2-x64
+OutputBaseFilename=KnowMe-Setup-v3.0.3-x64
 AppMutex=Local\KnowMeDesktop.SingleInstance,Local\KnowMeWindowsCollectorSingleton
 CloseApplications=no
 RestartApplications=no

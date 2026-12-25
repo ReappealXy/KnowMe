@@ -11,26 +11,27 @@ export async function request<T>(path: string, body?: object): Promise<T> {
   return result;
 }
 
-// Each day is keyed by its date. Responses from a previous selection can't change the current day.
-export function useRead<T>(path?: string, poll = false) {
-  const [state, setState] = useState<State<T>>({ pending: !!path });
+// Persistent views can change paths without a remount. Never present data under the wrong date.
+export function useRead<T>(path?: string, poll = false, paused = false) {
+  const [state, setState] = useState<State<T> & {path?:string}>({ path, pending: !!path });
   const [version, setVersion] = useState(0);
   useEffect(() => {
-    if (!path) return;
+    if (!path || paused) return;
     let live = true;
     const read = async () => {
       try {
         const value = await request<T>(path);
-        if (live) setState({ value, pending: false });
+        if (live) setState({ path, value, pending: false });
       } catch (error) {
         if (live) setState(prev => ({ ...prev, error: reason(error), pending: false }));
       }
     };
-    setState(prev => ({ ...prev, pending: true }));
+    setState(prev => prev.path === path ? { ...prev, pending: true } : { path, pending: true });
     const stop = poll ? startVisiblePolling(read, 30_000) : void read();
     return () => { live = false; stop?.(); };
-  }, [path, version, poll]);
-  return { ...state, reload: () => setVersion(v => v + 1) };
+  }, [path, version, poll, paused]);
+  const current: State<T> = state.path === path ? state : {pending: !!path};
+  return { ...current, reload: () => setVersion(v => v + 1) };
 }
 
 export function Panel({ title, actions, children }: {title: string; actions?: ReactNode; children: ReactNode}) {

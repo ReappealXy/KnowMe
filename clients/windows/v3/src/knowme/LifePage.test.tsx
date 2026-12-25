@@ -94,6 +94,62 @@ it("only requests an AMap image after enabling it and never moves across a gap",
   await waitFor(() => expect(mock.mock.calls.some(c => c[0].includes("view=observed"))).toBe(true));
 });
 
+it("keeps a single map iframe across navigation, an empty day and route mode changes", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const url = "http://127.0.0.1:12345/"+"a".repeat(32)+"/";
+  const mapCalls = () => mock.mock.calls.filter(([path]) => path === "/api/local/map_layer").map(([,body])=>body);
+  mock.mockImplementation(async path => {
+    if (path === "/api/local/map_layer") return {ok:true,url};
+    if (path.startsWith("/api/remote/track/")) return {features:path.includes("2026-12-02") ? [] : [line]};
+    return remote;
+  });
+  try {
+    const map = (active = true, day = date) => <LifePage page="map" date={day} active={active}/>;
+    const {rerender} = render(map(false));
+    expect(mock).not.toHaveBeenCalled();
+    rerender(map());
+    fireEvent.click(await screen.findByText("启用高德底图"));
+    const frame = await screen.findByTitle("高德地图底图") as HTMLIFrameElement;
+    fireEvent(window,new MessageEvent("message",{
+      source: frame.contentWindow, origin:new URL(url).origin, data:{layer:"ready"},
+    }));
+    expect(frame).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"放大地图"}));
+    const zoomed = document.querySelector(".km-map polyline")?.getAttribute("points");
+    fireEvent.click(screen.getByText("原始路线"));
+    await waitFor(() => expect(screen.getByRole("slider")).toBeVisible());
+    expect(screen.getByTitle("高德地图底图")).toBe(frame);
+    expect(document.querySelector(".km-map polyline")?.getAttribute("points")).toBe(zoomed);
+    fireEvent.click(screen.getByText("回放"));
+    const calls = mock.mock.calls.length;
+    rerender(map(false, "2026-12-03"));
+    expect(frame).not.toBeVisible();
+    expect(mock.mock.calls).toHaveLength(calls);
+    rerender(map());
+    expect(await screen.findByText("回放")).toBeVisible();
+    expect(document.querySelector(".km-map polyline")?.getAttribute("points")).toBe(zoomed);
+    rerender(map(true, "2026-12-02"));
+    expect(await screen.findByText("当天暂无轨迹")).toBeVisible();
+    expect(frame).not.toBeVisible();
+    expect(document.querySelector(".km-map polyline")).toBeNull();
+    rerender(map(true, "2026-12-03"));
+    await waitFor(() => expect(screen.getByTitle("高德地图底图")).toBeVisible());
+    expect(screen.getByTitle("高德地图底图")).toBe(frame);
+    expect(mapCalls()).toEqual([{enabled:true}]);
+    fireEvent.click(screen.getByText("关闭高德底图"));
+    expect(frame).not.toBeInTheDocument();
+    expect(mapCalls()).toEqual([{enabled:true},{enabled:false}]);
+    fireEvent.click(screen.getByText("启用高德底图"));
+    const next = await screen.findByTitle("高德地图底图");
+    rerender(map(false));
+    fireEvent(window,new Event("knowme-server-changed"));
+    expect(next).not.toBeInTheDocument();
+    expect(mapCalls()).toEqual([{enabled:true},{enabled:false},{enabled:true},{enabled:false}]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("shows health readings, sleep and selectable series", async () => {
   render(<LifePage page="health" date={date}/>);
   expect(await screen.findByText("456 步")).toBeVisible();
@@ -118,6 +174,41 @@ it("retains an unsaved draft and requires explicit review after an external edit
   fireEvent.click(screen.getByText("保存日记"));
   await screen.findByText("手写内容已保存");
   expect(mock).toHaveBeenLastCalledWith("/api/local/journal",expect.objectContaining({expected_revision:"two",handwritten:"草稿"}));
+});
+
+it("isolates mobile drafts and requires review when the phone writes first", async () => {
+  const day = "2026-12-06";
+  const path = "/api/remote/mobile-journal/"+day;
+  const localEntry = {revision:"local", handwritten:"本机手写"};
+  let mobile = {revision:"a", handwritten:"手机随记"};
+  mock.mockImplementation(async (r,body) => {
+    if (r.startsWith("/api/local/journal?")) return localEntry;
+    if (r === path && !body) return mobile;
+    if (r === path && body && "expected_revision" in body && body.expected_revision === "b") {
+      return {revision:"c",handwritten:"电脑新稿"};
+    }
+    return {ok:false,error:"版本冲突",status:409};
+  });
+  const {rerender} = render(<LifePage page="journal" date={day}/>);
+  fireEvent.change(await screen.findByDisplayValue("本机手写"),{target:{value:"不上传的草稿"}});
+  fireEvent.click(screen.getByText("手机同步日记"));
+  const editor = await screen.findByDisplayValue("手机随记");
+  expect(mock.mock.calls.every(([,body])=>!body)).toBe(true);
+  fireEvent.change(editor,{target:{value:"电脑新稿"}});
+  mobile = {revision:"b",handwritten:"手机新稿"};
+  fireEvent.click(screen.getByText("保存到服务器"));
+  expect(await screen.findByText("手机新稿")).toBeVisible();
+  expect(editor).toHaveValue("电脑新稿");
+  expect(screen.getByText("保存到服务器")).toBeDisabled();
+  fireEvent.click(screen.getByText("已核对，保留编辑区内容"));
+  fireEvent.click(screen.getByText("保存到服务器"));
+  await screen.findByText("已保存到私人服务器，手机可刷新查看");
+  expect(mock).toHaveBeenLastCalledWith(path,{handwritten:"电脑新稿",expected_revision:"b"});
+  fireEvent.click(screen.getByText("本机文件"));
+  expect(await screen.findByDisplayValue("不上传的草稿")).toBeVisible();
+  fireEvent.click(screen.getByText("手机同步日记"));
+  rerender(<LifePage page="journal" date="2026-12-07"/>);
+  await waitFor(() => expect(mock).toHaveBeenLastCalledWith("/api/remote/mobile-journal/2026-12-07",undefined));
 });
 
 it("keeps trips and power savings gaps out of work and clips only the lunch overlap", () => {

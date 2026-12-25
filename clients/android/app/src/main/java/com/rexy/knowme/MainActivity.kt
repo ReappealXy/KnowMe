@@ -44,6 +44,14 @@ class MainActivity : Activity(), Controls {
     private var visible = false
     private var routeCall: Call? = null
     private var starting = false
+    private var warmedDate: LocalDate? = null
+    private val warmHealth = Runnable {
+        val today = LocalDate.now()
+        if (visible && warmedDate != today && screen.api.configured) {
+            warmedDate = today
+            screen.api.observe("health/$today") {}
+        }
+    }
     private val refreshTick = object : Runnable {
         override fun run() {
             if (!visible) return
@@ -63,8 +71,6 @@ class MainActivity : Activity(), Controls {
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         screen = Dashboard(this,this)
-        screen.url.setText(Prefs.getServerUrl(this))
-        screen.token.setText(Prefs.getWriteToken(this))
         screen.routeSettings(Prefs.routeUrl(this),Prefs.routeToken(this).isNotBlank())
         ViewCompat.setOnApplyWindowInsetsListener(screen.root) { view, insets ->
             val gap = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
@@ -94,6 +100,7 @@ class MainActivity : Activity(), Controls {
         lastUsageCheck = -60_000L
         uiHandler.removeCallbacks(refreshTick)
         refreshTick.run()
+        uiHandler.postDelayed(warmHealth,1500L)
     }
 
     override fun onPause() {
@@ -103,10 +110,12 @@ class MainActivity : Activity(), Controls {
         requestRoute(null)
         if (screen.selected == 1) screen.route.reset()
         uiHandler.removeCallbacks(refreshTick)
+        uiHandler.removeCallbacks(warmHealth)
         super.onPause()
     }
 
     override fun onDestroy() {
+        screen.api.close()
         screen.route.destroy()
         uiHandler.removeCallbacksAndMessages(null)
         worker.shutdown()
@@ -142,14 +151,16 @@ class MainActivity : Activity(), Controls {
                 val ok = Prefs.getLastSyncOkMs(this)
                 val days = db.getRouteDays()
                 val retain = db.isRouteHistoryEnabled()
+                Prefs.mirrorRouteRetention(this,retain)
                 val usage = if (scan) UsageEventsTracker.todayComparison(this) else null
                 val backlog = if (pending > 0) "待上传 $pending 条  ·  最早 ${clock(oldest,"MM-dd HH:mm")}" else "没有待上传的记录"
                 runOnUiThread {
                     if (visible && !isDestroyed) {
                         if (usage != null && UsageEventsTracker.isGranted(this)) screen.showComparison(usage)
+                        screen.checks.refresh(pending,oldest,fix,access)
                         screen.details(Prefs.getLastFixDesc(this),
                             "今日定位 $count 次  ·  最近 ${clock(fix,"MM-dd HH:mm")}",backlog,
-                            if (Prefs.getWriteToken(this).isBlank()) "请在设置的「服务器连接」中填写写入令牌，待上传记录会保留"
+                            if (Prefs.upload(this) == null) "请在设置的「服务器连接」中检查手机上传码和地址，待上传记录会保留"
                             else "${Prefs.getLastSyncMsg(this)}\n上次成功  ${clock(ok,"MM-dd HH:mm")}",days,retain)
                     }
                 }
@@ -199,14 +210,14 @@ class MainActivity : Activity(), Controls {
     }
 
     override fun save(url:String, token:String) {
-        val address = Uri.parse(url.trim())
-        if (address.scheme != "https" || address.host.isNullOrBlank() || token.isBlank() ||
-            token.trim().startsWith("km_route_")) {
-            toast("请填写有效的 HTTPS 地址和写入令牌")
+        if (!Prefs.saveConnection(this,url,token)) {
+            toast(if (token.isBlank() && Prefs.upload(this) != null) "更换服务器地址时请重新填写手机上传码"
+                else "请填写有效的 HTTPS 服务地址和手机上传码")
             return
         }
-        Prefs.setServerUrl(this,url.trim())
-        Prefs.setWriteToken(this,token.trim())
+        screen.api.connectionChanged()
+        warmedDate = null
+        screen.resetAccess()
         if (Prefs.routeToken(this).isBlank()) screen.routeSettings(Prefs.routeUrl(this),false)
         screen.select(0)
         sync()
@@ -224,8 +235,8 @@ class MainActivity : Activity(), Controls {
     }
 
     override fun forgetRoute() {
-        AlertDialog.Builder(this).setTitle("移除本机授权码？")
-            .setMessage("移除后手机只显示本机预览。电脑上的授权仍有效，如需撤销请在私网看板操作。")
+        AlertDialog.Builder(this).setTitle("移除旧版轨迹码？")
+            .setMessage("只移除本机保存的七天轨迹码，手机上传码和服务器授权保持不变。")
             .setNegativeButton("取消",null).setPositiveButton("移除") { _,_ ->
                 requestRoute(null)
                 Prefs.forgetRoute(this)
@@ -238,10 +249,25 @@ class MainActivity : Activity(), Controls {
         routeCall?.cancel()
         routeCall = null
         if (date == null || !visible || screen.selected != 1) return
+        if (screen.api.life) {
+            screen.route.loadHistory(date) {
+                if (visible && screen.selected == 1 && !screen.api.dedicated &&
+                    !date.isBefore(LocalDate.now().minusDays(6)) &&
+                    MobileTrack.origin(Prefs.routeUrl(this)) == screen.api.origin &&
+                    MobileTrack.validToken(Prefs.routeToken(this))) {
+                    requestLegacyRoute(date)
+                }
+            }
+            return
+        }
+        requestLegacyRoute(date)
+    }
+
+    private fun requestLegacyRoute(date: LocalDate) {
         val token = Prefs.routeToken(this)
         val address = MobileTrack.origin(Prefs.routeUrl(this))
         if (address == null || !MobileTrack.validToken(token)) {
-            screen.route.remote(date,null,"在设置中添加电脑轨迹授权码")
+            screen.route.remote(date,null,"可在设置中检查服务器连接")
             return
         }
         screen.route.remote(date,null,"正在读取电脑路线…")
@@ -260,17 +286,22 @@ class MainActivity : Activity(), Controls {
     override fun retain(enabled: Boolean) {
         worker.execute {
             QueueDb.get(this).setRouteHistoryEnabled(enabled)
-            uiHandler.post { refreshUi() }
+            Prefs.mirrorRouteRetention(this,enabled)
+            uiHandler.post {
+                if (!enabled && !isDestroyed) screen.api.clearOfflineRoutes()
+                refreshUi()
+            }
         }
     }
 
     override fun clearHistory() {
         AlertDialog.Builder(this).setTitle("清空本机轨迹？")
-            .setMessage("最近 7 天的本机轨迹将被删除，无法撤销。不会删除待上传或已同步的数据。")
+            .setMessage("将删除本机采集的最近 7 天轨迹和下载的路线、含位置的时间轴副本。不会删除待上传或服务器上的数据。")
             .setNegativeButton("取消",null).setPositiveButton("清空") { _,_ ->
                 worker.execute {
                     QueueDb.get(this).clearRouteHistory()
                     uiHandler.post {
+                        if (!isDestroyed) screen.api.clearOfflineRoutes()
                         if (visible) {
                             toast("已清空本机轨迹")
                             refreshUi()

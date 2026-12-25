@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'" />
-  <title>手机轨迹只读授权 · KnowMe 知我</title>
+  <title>手机授权 · KnowMe 知我</title>
   <link rel="stylesheet" href="/static/style.css" />
   <script defer src="/static/mobile-route.js"></script>
 </head>
@@ -13,11 +13,17 @@
   <main class="container route-grant">
     <div class="card">
       <div class="card-header brand">
-        <h1>手机轨迹只读授权</h1>
-        <span class="badge green">最近 7 天</span>
+        <h1>手机授权</h1>
       </div>
-      <p class="help-text">持码人可通过 HTTPS 查看今天和前 6 天的路线与停留位置。请只在自己的手机上使用。</p>
-      <p class="help-text">每次生成新码，旧码都会立即失效。撤销授权只会关闭在线查看，不影响上传和本机记录。</p>
+      <p class="help-text">已开通手机上传码的设备，升级到 1.6.1 后可直接使用。这里仅管理独立授权，撤销独立授权不会关闭手机上传码的访问权限。</p>
+      <label for="scope">选择独立授权的范围</label>
+      <select id="scope">
+        <option value="route">七天轨迹 · 只读</option>
+        <option value="health">仅健康 · 只读</option>
+        <option value="life">生活记录 · 含日记和地点编辑</option>
+      </select>
+      <p class="help-text" id="scopeInfo"></p>
+      <p class="help-text">仅在自己的手机上使用。生成新码会让同类型旧码立即失效，其他类型不受影响。撤销不影响上传和本机记录。</p>
       <div class="form-row">
         <button id="generate" class="btn-primary">生成授权码</button>
         <button id="revoke" class="btn-ghost">撤销授权</button>
@@ -25,7 +31,7 @@
       <div id="status" class="status-note" role="status"></div>
       <div id="routeSecret" hidden>
         <hr class="sep" />
-        <p class="help-text">在手机 KnowMe 打开「设置 → 电脑轨迹」，把下方内容填入「轨迹只读授权码」，点「保存并查看」。</p>
+        <p class="help-text" id="instructions"></p>
         <code id="routeCode" translate="no"></code>
         <button id="dismiss" class="btn-ghost">关闭并清除显示</button>
       </div>

@@ -41,6 +41,7 @@ class Settings:
     amap_js_secret: str = ""
     amap_enable_grasproad: bool = True
     amap_enable_regeo: bool = True
+    mobile_life_source: str = ""
 
     @classmethod
     def from_env(cls, env_file: Optional[Path] = None) -> "Settings":
@@ -59,6 +60,7 @@ class Settings:
         legacy_db = Path(legacy_raw) if legacy_raw else None
 
         token_map: Dict[str, str] = {}
+        mobile_life_source = os.environ.get("KNOWME_MOBILE_LIFE_SOURCE", "").strip()
         raw_pairs = os.environ.get("KNOWME_DEVICE_TOKENS", "").strip()
         if raw_pairs:
             for pair in raw_pairs.split(","):
@@ -67,6 +69,10 @@ class Settings:
                     src, tok = pair.split(":", 1)
                     src, tok = src.strip(), tok.strip()
                     if src and tok:
+                        # Keep existing ingest parsing, but never upgrade a shared token.
+                        previous = token_map.get(tok)
+                        if previous and previous != src and mobile_life_source in (previous, src):
+                            mobile_life_source = ""
                         token_map[tok] = src
 
         def _bool(name: str, default: bool) -> bool:
@@ -92,6 +98,7 @@ class Settings:
             amap_js_secret=os.environ.get("AMAP_JS_SECRET", "").strip(),
             amap_enable_grasproad=_bool("AMAP_ENABLE_GRASPROAD", True),
             amap_enable_regeo=_bool("AMAP_ENABLE_REGEO", True),
+            mobile_life_source=mobile_life_source,
         )
 
     def resolve_write_source(self, token: str) -> Optional[str]:
@@ -103,6 +110,18 @@ class Settings:
             if hmac.compare_digest(expected_tok.encode("utf-8"), token.encode("utf-8")):
                 matched_source = src
         return matched_source
+
+    def allows_mobile_life(self, token: str) -> bool:
+        """Only a single, explicitly selected uploader may double as a mobile life grant."""
+        source = self.mobile_life_source
+        if not source or token.startswith(("km_route_", "km_health_", "km_life_")):
+            return False
+        if self.private_token and self.verify_private_token(token):
+            return False
+        return (
+            self.resolve_write_source(token) == source
+            and sum(src == source for src in self.token_to_source.values()) == 1
+        )
 
     def verify_private_token(self, token: str) -> bool:
         if not self.private_token:

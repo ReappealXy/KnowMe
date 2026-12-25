@@ -18,6 +18,7 @@ object BatchUploader {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false)
         .connectTimeout(12, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -38,12 +39,13 @@ object BatchUploader {
      * Returns number of confirmed events delivered.
      */
     fun flushQueue(ctx: Context, forceManual: Boolean = false, maxPasses: Int = 15): Int {
-        val baseUrl = Prefs.getServerUrl(ctx)
-        val token = Prefs.getWriteToken(ctx)
-        if (baseUrl.isBlank() || token.isBlank()) {
-            Prefs.recordSyncResult(ctx, false, "未配置服务器地址或写入 Token")
+        val upload = Prefs.upload(ctx)
+        if (upload == null) {
+            Prefs.recordSyncResult(ctx, false, "请检查 HTTPS 地址和手机上传码")
             return 0
         }
+        val baseUrl = upload.origin
+        val token = upload.token
 
         val now = System.currentTimeMillis()
         if (!forceManual && now < nextAllowedAttemptMs) {
@@ -94,7 +96,7 @@ object BatchUploader {
                             // Pause uploads for 30 min on auth failure without losing local queue
                             consecutiveFailures++
                             nextAllowedAttemptMs = System.currentTimeMillis() + 30 * 60_000L
-                            Prefs.recordSyncResult(ctx, false, "Token 鉴权失败 ($code)，队列已保留")
+                            Prefs.recordSyncResult(ctx, false, "手机上传码验证失败 ($code)，队列已保留")
                             return totalDelivered
                         }
                         code == 413 -> {

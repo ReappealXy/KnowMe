@@ -18,13 +18,32 @@ import androidx.core.view.isVisible
 import com.rexy.knowme.BuildConfig
 import com.rexy.knowme.Prefs
 import com.rexy.knowme.data.RouteDay
+import com.rexy.knowme.data.MobileApi
+import com.rexy.knowme.data.RemoteRoute
 import com.rexy.knowme.data.RoutePlayback
+import org.json.JSONObject
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal fun MobileApi.Read.routeCacheNote(): String {
+    if (!cached) return ""
+    val age = clock(checkedMs,"M/d HH:mm")
+    return when {
+        refreshing -> "本机 $age · 更新中"
+        error != null -> "本机 $age · 未能更新"
+        else -> "本机 $age"
+    }
+}
+
 @Suppress("SetTextI18n")
-internal class RoutePage(private val c: Context, private val request: (LocalDate) -> Unit) {
+internal class RoutePage(private val c: Context, private val api: MobileApi, private val request: (LocalDate) -> Unit) {
+    private val calendar = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+    private val explore = RouteReview(c,api,::hideRemote)
+    private val gaps = c.label("",14,amber)
+    private var older: LocalDate? = null
+    private var generation = 0
+    private var manualRefresh = false
     private val date = c.label("",17,ink,true).apply { gravity = Gravity.CENTER }
     private val back = c.action("前一天") { change(1) }
     private val next = c.action("后一天") { change(-1) }
@@ -61,8 +80,8 @@ internal class RoutePage(private val c: Context, private val request: (LocalDate
     private var mapFailed = false
     private var notice: AlertDialog? = null
     private var previousSecond = -1L
-    val selectedDate get() = localDays.getOrNull(offset)?.date
-    private val displayed get() = remoteDay ?: localDays.getOrNull(offset)
+    val selectedDate get() = older ?: localDays.getOrNull(offset)?.date
+    private val displayed get() = remoteDay ?: localDays.getOrNull(offset)?.takeIf { older == null }
 
     fun build(list: LinearLayout) = with(c) {
         list.put(row().apply {
@@ -70,6 +89,10 @@ internal class RoutePage(private val c: Context, private val request: (LocalDate
             put(date, width=0, weight=1f)
             put(next, width=FIT)
         })
+        date.contentDescription = "打开轨迹日历"
+        date.setOnClickListener { toggleCalendar() }
+        date.minHeight = dp(48)
+        list.put(calendar,4)
         list.put(row().apply {
             put(source,width=0,weight=1f)
             put(enableMap,width=FIT)
@@ -79,7 +102,9 @@ internal class RoutePage(private val c: Context, private val request: (LocalDate
                     mapFailed = false
                     renderMap()
                 }
-                selectedDate?.let(request)
+                // Route via the activity to retain its legacy seven-day fallback.
+                manualRefresh = true
+                try { selectedDate?.let(request) } finally { manualRefresh = false }
             },width=FIT,gap=6)
         },8)
         val height = (resources.configuration.screenHeightDp * .405f).toInt().coerceIn(250,460)
@@ -100,7 +125,9 @@ internal class RoutePage(private val c: Context, private val request: (LocalDate
             put(status,width=0,weight=1f)
             put(disableMap,width=FIT,gap=6)
         },10)
+        list.put(gaps,8)
         list.put(stops,10)
+        list.put(explore.root,10)
         list.put(note,10)
         chart.onPoint = { choose(it) }
         play.tone(jade, Color.WHITE)
@@ -279,8 +306,9 @@ internal class RoutePage(private val c: Context, private val request: (LocalDate
         val prev = displayed
         val selectedTime = playback?.points?.getOrNull(active)?.timeMs
         localDays = value
+        if (older != null && api.life) return
         note.text = (if (enabled) "本机保留最近 7 天。" else "本机轨迹留存已关闭。") +
-            "授权后优先使用服务器路线。回放会压缩时间，移动途中时间为估算值，轨迹缺口直接跳过。"
+            "连接后优先显示服务器路线。回放会压缩时间，移动途中时间为估算值，轨迹缺口直接跳过。"
         offset = if (offset == 0) 0 else value.indexOfFirst { it.date == prev?.date }.coerceAtLeast(0)
         if (prev?.date != selectedDate) {
             reset()
@@ -289,6 +317,11 @@ internal class RoutePage(private val c: Context, private val request: (LocalDate
     }
 
     fun reset() {
+        generation++
+        gaps.text = ""
+        gaps.isVisible = false
+        calendar.removeAllViews()
+        explore.reset(selectedDate)
         remoteDay = null
         source.text = "本机预览"
         show(displayed,null)
@@ -298,22 +331,123 @@ internal class RoutePage(private val c: Context, private val request: (LocalDate
         if (date != selectedDate || (value != null && value.date != date)) return
         val previous = displayed
         remoteDay = value
-        source.text = if (value == null) "本机预览 · $status" else status
+        source.text = if (value == null && older == null) "本机预览 · $status" else status
         if (displayed != previous) show(displayed,playback?.points?.getOrNull(active)?.timeMs)
     }
 
     private fun updateDate(day: RouteDay?) {
-        back.isEnabled = offset < localDays.lastIndex
-        next.isEnabled = offset > 0
+        back.isEnabled = if (api.life) selectedDate?.isAfter(LocalDate.of(2000,1,1)) == true else offset < localDays.lastIndex
+        next.isEnabled = offset > 0 || older != null
         listOf(back,next).forEach { it.alpha = if (it.isEnabled) 1f else .42f }
-        date.text = if (offset == 0) "今天" else day?.date?.format(DateTimeFormatter.ofPattern("M 月 d 日", Locale.CHINA))
+        date.text = if (offset == 0 && older == null) "今天 ▾" else
+            (day?.date ?: selectedDate)?.format(DateTimeFormatter.ofPattern("yyyy/M/d ▾", Locale.CHINA))
     }
 
     private fun change(step: Int) {
+        if (api.life) {
+            selectedDate?.minusDays(step.toLong())?.let(::selectDay)
+            return
+        }
         val day = localDays.getOrNull(offset + step) ?: return
         offset += step
         reset()
         request(day.date)
+    }
+
+    fun resetAccess() {
+        older = null
+        offset = 0
+        reset()
+    }
+
+    /** Drop every remote preview on this page, even when only one of its reads is denied. */
+    private fun hideRemote(error: String?) {
+        val day = selectedDate ?: return
+        calendar.removeAllViews()
+        explore.reset(day)
+        gaps.text = ""
+        gaps.isVisible = false
+        remote(day,null,error ?: "无法读取服务器路线")
+    }
+
+    private fun selectDay(day: LocalDate) {
+        val index = localDays.indexOfFirst { it.date == day }
+        if (day > LocalDate.now() || day.year < 2000 || (index < 0 && !api.life)) return
+        older = if (index < 0) day else null
+        offset = index.coerceAtLeast(0)
+        reset()
+        request(day)
+    }
+
+    private fun toggleCalendar() {
+        if (calendar.childCount > 0) {
+            calendar.removeAllViews()
+            return
+        }
+        val day = selectedDate ?: return
+        val marked = localDays.filter { it.pointCount > 0 }.mapTo(mutableSetOf()) { it.date }
+        val panel = c.panel()
+        calendar.put(panel)
+        fun draw() {
+            panel.removeAllViews()
+            panel.put(c.label(if (api.life) "红点表示有轨迹 · 点击日期查看" else "近七天 · 查看更早的足迹请检查服务器连接",13,subtle))
+            panel.put(showRecordCalendar(c,day,marked,::selectDay),4)
+        }
+        draw()
+        if (api.life) api.observe("dates") { read ->
+            if (panel.parent != calendar) return@observe
+            if (read.denied) {
+                hideRemote(read.error)
+                return@observe
+            }
+            val days = read.data?.optJSONArray("track_dates")
+            val latest = localDays.filter { it.pointCount > 0 }.mapTo(mutableSetOf()) { it.date }
+            if (days != null) for (i in 0 until days.length()) {
+                runCatching { latest.add(LocalDate.parse(days.getString(i))) }
+            }
+            if (latest != marked) {
+                marked.clear()
+                marked.addAll(latest)
+                draw()
+            }
+            if (days == null) panel.put(c.label(read.error ?: "无法读取轨迹日期",13,errorInk))
+        }
+    }
+
+    fun loadHistory(day: LocalDate, onDenied: () -> Unit = {}) {
+        val stamp = ++generation
+        if (remoteDay == null) source.text = "正在读取轨迹…"
+        var previous: JSONObject? = null
+        var parsed: RouteDay? = null
+        api.observe("history/$day", force = manualRefresh) { read ->
+            if (generation != stamp || selectedDate != day) return@observe
+            if (read.denied) {
+                hideRemote(read.error)
+                if (read.error == MobileApi.ACCESS_DENIED) onDenied()
+                return@observe
+            }
+            val data = read.data
+            val unchanged = data != null && previous === data
+            if (!unchanged) {
+                parsed = data?.let { runCatching { RemoteRoute.parse(day,it.toString()) }.getOrNull() }
+                previous = data
+            }
+            val valid = parsed?.takeIf { it.pointCount > 0 }
+            remote(day,valid,when {
+                data == null -> read.error ?: "无法读取轨迹"
+                parsed == null -> "轨迹格式异常"
+                valid == null -> if (read.cached) "${read.routeCacheNote()} · 该日暂无路线" else "当天暂无路线"
+                read.cached -> read.routeCacheNote()
+                else -> "服务器路线"
+            })
+            if (unchanged) return@observe
+            val rows = data?.optJSONArray("gaps")
+            gaps.text = (0 until (rows?.length() ?: 0)).mapNotNull { i ->
+                val item = rows?.optJSONObject(i) ?: return@mapNotNull null
+                "定位中断  ·  " + clock(item.optLong("start_ms")) + " – " + clock(item.optLong("end_ms"))
+            }.joinToString("\n")
+            gaps.isVisible = gaps.text.isNotEmpty()
+        }
     }
 
     private fun show(day: RouteDay?, time: Long?) {
@@ -334,10 +468,11 @@ internal class RoutePage(private val c: Context, private val request: (LocalDate
             chart.bind(null)
             distanceLabel.text = "—"
             summary.text = "当天暂无有效定位"
-            selected.text = "本机还没有这一天的定位记录。"
+            selected.text = if (older != null) "这个日期超出本机留存范围，请查看服务器结果。" else "本机还没有这一天的定位记录。"
         } else {
             distanceLabel.text = distance(day.distanceMeters)
-            summary.text = "${clock(day.firstMs)} – ${clock(day.lastMs)}  ·  ${points.size} 个点"
+            summary.text = "${clock(day.firstMs)} – ${clock(day.lastMs)}  ·  " +
+                if (remoteDay != null) "出行 ${day.segments.count { it.size > 1 }} 次" else "${points.size} 个点"
             choose(points.indexOfFirst { it.timeMs == time }.takeIf { it >= 0 } ?: points.lastIndex)
             if (route != null && route.stops.isNotEmpty()) showStops(route)
         }
@@ -366,6 +501,9 @@ internal class RoutePage(private val c: Context, private val request: (LocalDate
                     put(label(period,13,subtle),3)
                 },width=0,weight=1f,gap=10)
                 put(label(duration,13,jade,true),width=FIT,gap=6)
+                if (api.life && p.coordSys == "gcj02") {
+                    put(action("别名") { explore.alias(p) },width=FIT,gap=6)
+                }
                 contentDescription = "$name，$period，停留$duration，点击查看位置"
                 isFocusable = true
                 setOnClickListener {

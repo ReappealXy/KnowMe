@@ -234,6 +234,8 @@ function SyncSettings({config, state, refreshState, onChange}: CollectorProps & 
       ...((forgetRead || privateKey.trim()) && {private_token: forgetRead ? "" : privateKey.trim()}),
     };
     await request("/api/local/config", toSave);
+    // Saving the private connection also closes the companion's map-only listener.
+    window.dispatchEvent(new Event("knowme-server-changed"));
     setSaved({
       ...saved, write_url: write.trim(), private_url: read.trim(),
       device_token_set: !forget && Boolean(device.trim() || saved.device_token_set),

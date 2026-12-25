@@ -1,0 +1,5 @@
+<resources>
+    <string name="review_span">%1$s 至 %2$s</string>
+    <string name="review_last_sync">上次同步成功  %1$s%2$s</string>
+    <string name="review_unlocks">当天解锁  %1$s</string>
+</resources>

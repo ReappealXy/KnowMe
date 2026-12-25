@@ -41,11 +41,11 @@ CONFIG_TEXT = {"write_url", "fallback_write_url", "private_url", "device_token",
 CONFIG_LISTS = {"blacklist_exes", "blacklist_domains", "blacklist_keywords"}
 DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 READ_REMOTE = re.compile(
-    rf"(?:day/{DAY}|track/{DAY}|journal/{DAY}|map/background|places|trends|ui_config|status"
+    rf"(?:day/{DAY}|track/{DAY}|journal/{DAY}|mobile-journal/{DAY}|map/background|places|trends|ui_config|status"
     rf"|llm/config|mihealth/status|mihealth/dates|mihealth/browser/view)"
 )
 WRITE_REMOTE = re.compile(
-    rf"(?:recompute/{DAY}|journal/{DAY}|places|overrides|llm/config|llm/test"
+    rf"(?:recompute/{DAY}|journal/{DAY}|mobile-journal/{DAY}|places|overrides|llm/config|llm/test"
     rf"|mihealth/sync|mihealth/browser/start|mihealth/browser/click)"
 )
 
@@ -244,6 +244,8 @@ class Companion(gui.KnowMeDesktopApp):
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=12) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as exc:
+            if route.startswith("mobile-journal/") and exc.code == 409:
+                return fail("服务器日记已变更，请核对最新版本", status=409, conflict=True)
             return fail(f"服务器请求未成功（{exc.code}）", status=exc.code)
         except ValueError:
             return fail("服务器返回的数据格式异常", invalid_response=True)
@@ -329,7 +331,7 @@ class Companion(gui.KnowMeDesktopApp):
             if route == "state":
                 with self._capture_lock:
                     state = self.state_snapshot(hud=True)
-                    state.update(version="3.0.2", annotations=self.stats_db.annotations.live(),
+                    state.update(version="3.0.3", annotations=self.stats_db.annotations.live(),
                                  hud_enabled=self.cfg.get("hud_enabled", True),
                                  paused_until_s=self.paused_until_s,
                                  extension_listening=bool(self._bridge_server))

@@ -210,6 +210,35 @@ class DashboardTest {
         assertNotNull(ui.routeToken.transformationMethod)
     }
 
+    @Test fun upgradeShowsOneConnectionAndNeverPrefillsSavedSecrets() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences("knowme_prefs", 0)
+        prefs.edit().putString("server_url","https://phone.invalid")
+            .putString("write_token","original-phone-code").apply()
+        val ui = Dashboard(app,controls)
+        try {
+            ui.select(2)
+            fun find(label: String) = ui.root.descendants.filterIsInstance<TextView>().first { it.text.toString() == label }
+            fun visible(view: View): Boolean = view.visibility == View.VISIBLE &&
+                ((view.parent as? View)?.let { visible(it) } ?: true)
+            assertTrue(visible(find("已沿用手机上传码")))
+            assertFalse(visible(ui.token))
+            assertFalse(visible(ui.routeToken))
+            assertFalse(visible(find("独立授权（可选）")))
+            find("更改连接").performClick()
+            assertTrue(visible(ui.token))
+            assertEquals("https://phone.invalid",ui.url.text.toString())
+            assertFalse(ui.token.isSaveEnabled)
+            assertTrue(ui.token.text.isEmpty())
+            assertTrue(ui.root.descendants.filterIsInstance<TextView>().none { it.text.contains("original-phone-code") })
+            find("高级设置 · 兼容旧授权").performClick()
+            assertTrue(visible(ui.routeToken))
+        } finally {
+            ui.api.close()
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun routeControlsRespectTimeStopsAndDayChanges() {
         val app = RuntimeEnvironment.getApplication()
         val ui = Dashboard(app,controls)

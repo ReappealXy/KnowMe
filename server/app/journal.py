@@ -1,8 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime
+import hashlib
+import os
+import tempfile
+from contextlib import contextmanager
+from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from .schemas import get_tz
 
@@ -181,11 +185,90 @@ def merge_journal_markdown(
     return f"{title_line}\n\n{auto_block}\n\n{existing_text}"
 
 
-def write_journal_file_safely(journal_dir: Path, local_date: str, day_view: Dict[str, Any], tz_name: str = "Asia/Shanghai") -> Path:
+class JournalConflict(Exception):
+    pass
+
+
+@contextmanager
+def _journal_lock(journal_dir: Path) -> Iterator[None]:
+    """The public phone service and the private desktop service are separate processes."""
     journal_dir.mkdir(parents=True, exist_ok=True)
-    target = journal_dir / f"{local_date}.md"
-    existing = target.read_text(encoding="utf-8") if target.is_file() else None
+    with (journal_dir / ".journal.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield  # Closing the descriptor releases the lock on either platform.
+
+
+def _replace_text(target: Path, text: str) -> None:
+    tmp = tempfile.NamedTemporaryFile(mode="w", dir=target.parent, encoding="utf-8", delete=False)
+    try:
+        with tmp:
+            tmp.write(text)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, target)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def _journal_parts(text: str, local_date: str) -> tuple[str, str, str]:
+    """Revision covers the user's text and title, never the refreshed telemetry."""
+    if AUTO_START in text or AUTO_END in text:
+        if text.count(AUTO_START) != 1 or text.count(AUTO_END) != 1 or text.index(AUTO_START) > text.index(AUTO_END):
+            raise JournalConflict("Invalid automatic section")
+        text = text[:text.index(AUTO_START)] + text[text.index(AUTO_END) + len(AUTO_END):]
+    header, _, notes = text.partition("\n")
+    if not header.startswith("# "):
+        header, notes = f"# {local_date} 个人记忆档案", text
+    notes = notes.strip("\n")
+    revision = hashlib.sha256(f"{header}\n{notes}".encode()).hexdigest()
+    return header, notes, revision
+
+
+def journal_entry(
+    journal_dir: Path,
+    local_date: str,
+    day_view: Dict[str, Any],
+    tz_name: str,
+    *,
+    handwritten: Optional[str] = None,
+    expected_revision: Optional[str] = None,
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    """Read or compare-and-swap one journal. Read-only phones never create a diary entry."""
+    target = journal_dir / f"{date.fromisoformat(local_date).isoformat()}.md"
     auto_block = render_knowme_auto_block(day_view, tz_name=tz_name)
-    merged = merge_journal_markdown(local_date, auto_block, existing_text=existing)
-    target.write_text(merged, encoding="utf-8")
-    return target
+    if auto_block.count(AUTO_START) != 1 or auto_block.count(AUTO_END) != 1:
+        raise JournalConflict("Invalid automatic section")
+    with _journal_lock(journal_dir):
+        if target.is_symlink():
+            raise JournalConflict("Linked journal cannot be edited")
+        exists = target.is_file()
+        markdown = target.read_text(encoding="utf-8") if exists else ""
+        header, notes, revision = _journal_parts(markdown, local_date)
+        if not exists:
+            revision = "missing"
+        if handwritten is not None:
+            if expected_revision is not None and expected_revision != revision:
+                raise JournalConflict("Journal changed")
+            if AUTO_START in handwritten or AUTO_END in handwritten:
+                raise ValueError("Reserved automatic section marker")
+            notes = handwritten.strip("\n")
+            markdown = "\n\n".join(p for p in (header, auto_block, notes) if p) + "\n"
+        elif refresh:
+            markdown = merge_journal_markdown(local_date, auto_block, existing_text=markdown)
+        if handwritten is not None or refresh:
+            _, notes, revision = _journal_parts(markdown, local_date)
+            _replace_text(target, markdown)
+    return dict(ok=True, date=local_date, auto_block=auto_block, handwritten=notes,
+                revision=revision, markdown=markdown)
+
+
+def write_journal_file_safely(journal_dir: Path, local_date: str, day_view: Dict[str, Any], tz_name: str = "Asia/Shanghai") -> Path:
+    journal_entry(journal_dir, local_date, day_view, tz_name, refresh=True)
+    return journal_dir / f"{local_date}.md"

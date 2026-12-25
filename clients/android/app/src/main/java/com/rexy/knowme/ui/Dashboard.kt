@@ -8,9 +8,11 @@ import android.view.View
 import android.widget.*
 import androidx.core.view.isVisible
 import com.rexy.knowme.BuildConfig
+import com.rexy.knowme.Prefs
 import com.rexy.knowme.collector.UsageEventsTracker.TodayUsage
 import com.rexy.knowme.collector.UsageEventsTracker.Comparison
 import com.rexy.knowme.data.RouteDay
+import com.rexy.knowme.data.MobileApi
 import com.rexy.knowme.shared.Today
 import java.time.Instant
 import java.time.LocalDate
@@ -47,7 +49,17 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
         orientation = LinearLayout.VERTICAL
         background = c.surface(0xFFE0F4EF.toInt(), 0, 0xFFF2F4FC.toInt())
     }
-    private val sections = listOf("今天", "轨迹", "设置")
+    private val sections = listOf("今天", "轨迹", "设置", "回顾", "健康")
+    val api = MobileApi(c)
+    val checks = RecordChecks(c, api)
+    private val review = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+    private val health = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+    private val journal = Diary(c,api)
+    private val insights = Insights(c,api) { day, time -> openReview("diary", day, time) }
+    private var currentReview = "timeline"
+    private val reviewTabs = listOf("timeline" to "时间轴","history" to "使用统计","diary" to "日记").associate { (key,title) ->
+        key to c.action(title) { openReview(key) }
+    }
     private val pages = sections.map { ScrollView(c).apply { isFillViewport = true } }
     private val tabs = sections.mapIndexed { i, title -> c.action(title) { select(i) } }
     private val date = c.label("", 14, subtle)
@@ -89,11 +101,19 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
         setOnClickListener { controls.retain(isChecked) }
     }
     val url = field("https://", false)
-    val token = field("写入令牌", true)
+    val token = field("手机上传码", true)
+    private val connection = c.label("",14,jade,true)
+    private val fields = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+    private val editConnection = c.action("更改连接") {}.apply {
+        setOnClickListener {
+            fields.isVisible = true
+            isVisible = false
+        }
+    }
     val routeUrl = field("https://", false)
     val routeToken = field("轨迹只读授权码", true)
     private val forget = c.action("移除本机授权码",controls::forgetRoute)
-    val route = RoutePage(c) { if (selected == 1) controls.requestRoute(it) }
+    val route = RoutePage(c,api) { if (selected == 1) controls.requestRoute(it) }
     var selected = 0
         private set
     private var foreground = false
@@ -122,11 +142,20 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
             when (index) {
                 0 -> today(list)
                 1 -> route.build(list)
+                3 -> {
+                    list.put(c.row().apply {
+                        reviewTabs.values.forEachIndexed { n, btn -> put(btn,width=0,weight=1f,gap=if(n==0) 0 else 6) }
+                    },14)
+                    list.put(review,16)
+                }
+                4 -> list.put(health,14)
                 else -> settings(list)
             }
             page.addView(list)
             body.addView(page)
-            nav.put(tabs[index], width=0, weight=1f)
+        }
+        listOf(0,1,4,3,2).forEach { index ->
+            nav.put(tabs[index].apply { textSize=14f; setPadding(0,c.dp(6),0,c.dp(6)) }, width=0,weight=1f)
         }
         root.put(body, height=0, weight=1f)
         root.addView(nav, LinearLayout.LayoutParams(FULL,FIT).apply {
@@ -135,7 +164,20 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
         select(0)
     }
 
-    fun select(index: Int) {
+    private fun openReview(tab: String, day: LocalDate = LocalDate.now(), time: Long? = null) {
+        insights.invalidate()
+        currentReview = tab
+        if (selected != 3) select(3, false)
+        reviewTabs.forEach { (key,button) ->
+            if (key == tab) button.tone(jade,Color.WHITE) else button.tone(Color.WHITE,subtle)
+        }
+        pages[3].scrollTo(0,0)
+        if (tab == "diary") journal.show(review,day,time)
+        else insights.show(review,tab,day)
+    }
+
+    fun select(index: Int, load: Boolean = true) {
+        if (index == selected && (index == 3 || index == 4)) return
         val leavingRoute = selected == 1 && index != 1
         selected = index
         if (leavingRoute) {
@@ -153,6 +195,11 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
             route.visible(foreground)
             route.selectedDate?.let { controls.requestRoute(it) }
         }
+        if (load && index == 3) openReview(currentReview)
+        if (index == 4) {
+            pages[4].scrollTo(0,0)
+            insights.show(health,"health",LocalDate.now())
+        }
         if (index != 2) {
             root.clearFocus()
             c.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
@@ -161,6 +208,12 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
     }
 
     private fun today(list: LinearLayout) = with(c) {
+        list.put(row().apply {
+            put(action("生活时间轴") { openReview("timeline") },width=0,weight=1f)
+            put(action("历史统计") { openReview("history") },width=0,weight=1f,gap=6)
+            put(action("记一笔") { openReview("diary", LocalDate.now(), System.currentTimeMillis()) },width=0,weight=1f,gap=6)
+        },14)
+        list.put(checks.panel,12)
         list.put(panel().apply {
             put(row().apply {
             put(label("KnowMe 使用时长",16,ink,true),width=0,weight=1f)
@@ -188,7 +241,7 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
             put(location,10)
             put(activity,5)
             put(stateDetail,5)
-            put(action("查看最近 7 天轨迹") { select(1) },14)
+            put(action("查看历史轨迹") { select(1) },14)
             put(pause,8)
             put(toggle,8)
         },16)
@@ -222,7 +275,84 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
         forget.isVisible = configured
     }
 
+    private fun showConnection() {
+        val upload = Prefs.upload(c)
+        url.setText(Prefs.getServerUrl(c))
+        token.text.clear()
+        token.hint = if (upload != null) "已保存 · 同一地址留空沿用" else "填写原来的手机上传码"
+        fields.isVisible = upload == null
+        editConnection.isVisible = upload != null
+        connection.text = when {
+            api.dedicated -> "读取记录使用独立授权 · ${api.scope}"
+            upload == null -> "请填写服务地址和手机上传码"
+            else -> "已沿用手机上传码"
+        }
+    }
+
+    fun resetAccess() {
+        showConnection()
+        health.removeAllViews()
+        review.removeAllViews()
+        checks.reset()
+        route.resetAccess()
+    }
+
     private fun settings(list: LinearLayout) = with(c) {
+        list.put(panel().apply {
+            put(label("服务器连接",18,ink,true))
+            put(connection,6)
+            put(label("服务器开通后，手机上传码就能查看健康、轨迹和回顾，也能同步日记、管理地点。请勿分享此码。",13,subtle),6)
+            put(editConnection,12)
+            fields.put(label("服务地址（HTTPS）",14,subtle),12)
+            fields.put(url,6)
+            fields.put(label("手机上传码",14,subtle),12)
+            fields.put(token,6)
+            fields.put(action("保存并同步") { controls.save(url.text.toString(),token.text.toString()) }
+                .apply { tone(jade, Color.WHITE) },12)
+            put(fields)
+            showConnection()
+        },16)
+        val advanced = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; isVisible = false }
+        advanced.put(panel().apply {
+            val address = field("HTTPS 服务地址",false).apply { setText(api.origin) }
+            val grant = field("独立授权码",true)
+            val status = label("",14,jade,true)
+            val remove = action("停止使用独立授权") {}.apply { tone(fog,errorInk); isVisible = api.dedicated }
+            fun updateGrant() {
+                status.text = "当前 · " + api.scope
+                grant.text.clear()
+                address.setText(api.origin)
+                remove.isVisible = api.dedicated
+                resetAccess()
+            }
+            put(label("独立授权（可选）",18,ink,true))
+            put(status,6)
+            put(label("已有独立授权时，读取记录优先使用该授权。仅健康模式会限制其他记录的访问。",13,subtle),6)
+            put(address,12)
+            put(grant,8)
+            put(action("连接并检查授权") {
+                val url = com.rexy.knowme.data.MobileTrack.origin(address.text.toString())
+                val value = grant.text.toString().trim()
+                if (url == null || !MobileApi.valid(value)) {
+                    status.text = "请填写 HTTPS 服务地址和有效的手机授权码"
+                } else {
+                    status.text = "正在检查…"
+                    api.connect(url,value) { error ->
+                        if (error == null) {
+                            updateGrant()
+                            status.text = "已连接 · " + api.scope
+                        } else status.text = "$error，原设置保持不变"
+                    }
+                }
+            }.apply { tone(jade,Color.WHITE) },10)
+            remove.setOnClickListener {
+                android.app.AlertDialog.Builder(c).setTitle("停止使用独立授权？")
+                    .setMessage("将改用已保存的手机上传码，能查看哪些记录由服务器决定。本机草稿保留。")
+                    .setNegativeButton("取消",null).setPositiveButton("确定") { _,_ -> api.forget(); updateGrant() }.show()
+            }
+            put(remove,6)
+            status.text = "当前 · " + api.scope
+        },16)
         list.put(panel().apply {
             put(permissionTitle)
             grants.forEachIndexed { i,title ->
@@ -244,12 +374,35 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
         },16)
         list.put(panel().apply {
             put(keep)
-            put(label("关闭后不再新增本机轨迹。已有记录到期清理，位置上传设置保持不变。",14,subtle),4)
+            put(label("关闭后停止在手机保留轨迹和含位置的回顾副本。位置上传设置保持不变。",14,subtle),4)
             put(action("清空本机轨迹",controls::clearHistory).apply { tone(fog,errorInk) },12)
         },16)
         list.put(panel().apply {
-            put(label("电脑轨迹",18,ink,true))
-            put(label("在电脑私网看板的「连接与 AI 设置」生成授权码。仅能查看最近 7 天的路线，撤销请回到电脑操作。",14,subtle),6)
+            put(label("离线记录",18,ink,true))
+            put(label("已经读取的服务器记录保存在手机。下次打开可先查看，联网后再更新。",14,subtle),6)
+            val clear = action("清除离线记录") {}
+            clear.setOnClickListener {
+                android.app.AlertDialog.Builder(c).setTitle("清除离线记录？")
+                    .setMessage("只删除下载到手机的副本。服务器记录、待上传数据、本机采集的轨迹和日记草稿都会保留。")
+                    .setNegativeButton("取消",null).setPositiveButton("清除") { _,_ ->
+                        clear.isEnabled = false
+                        api.clearOffline { ok ->
+                            clear.isEnabled = true
+                            if (ok) {
+                                insights.invalidate()
+                                review.removeAllViews()
+                                health.removeAllViews()
+                                route.resetAccess()
+                            }
+                            Toast.makeText(c,if (ok) "已清除离线记录" else "清除失败，请重试",Toast.LENGTH_SHORT).show()
+                        }
+                    }.show()
+            }
+            put(clear,12)
+        },16)
+        advanced.put(panel().apply {
+            put(label("旧版轨迹（可选）",18,ink,true))
+            put(label("旧轨迹码仅能读取最近 7 天的路线。手机上传码能读取历史足迹时无需填写。",14,subtle),6)
             put(label("轨迹服务地址（HTTPS）",14,subtle),14)
             put(routeUrl,6)
             put(label("轨迹只读授权码",14,subtle),14)
@@ -258,15 +411,10 @@ internal class Dashboard(private val c: Context, private val controls: Controls)
                 .apply { tone(jade,Color.WHITE) },16)
             put(forget.apply { tone(fog,errorInk) },8)
         },16)
-        list.put(panel().apply {
-            put(label("服务器连接",18,ink,true))
-            put(label("写入地址",14,subtle),16)
-            put(url,6)
-            put(label("写入令牌",14,subtle),14)
-            put(token,6)
-            put(action("保存并同步") { controls.save(url.text.toString(),token.text.toString()) }
-                .apply { tone(jade, Color.WHITE) },16)
+        list.put(action("高级设置 · 兼容旧授权") {
+            advanced.isVisible = !advanced.isVisible
         },16)
+        list.put(advanced)
         list.put(label("KnowMe 知我  ·  ${BuildConfig.VERSION_NAME}",13,subtle).apply { gravity=Gravity.CENTER },24)
     }
 

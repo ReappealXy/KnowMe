@@ -103,12 +103,16 @@ class MiHealthSync:
             result = {"ok": False, "error": f"MiHealth HTTP 401, sync process exited ({exc.code})"}
         except Exception as exc:
             result = {"ok": False, "error": str(exc)}
+        error = None if result.get("ok") else _sync_error(result, self.status(key)["stage"])
+        try:
+            self.db.save_health_sync_result(error)
+        except sqlite3.Error:
+            logger.warning("Could not persist health sync status")
         with self._lock:
             job = self._jobs[key]
-            if result.get("ok"):
+            if not error:
                 job.update(state="succeeded", stage=None)
             else:
-                error = _sync_error(result, job["stage"])
                 job.update(state="failed", stage=None, error=error)
                 result = {"ok": False, "error": error}
             pending.set_result(result)

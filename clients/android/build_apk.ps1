@@ -6,6 +6,14 @@ $OutDir     = "$RepoRoot\releases\android"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Push-Location $AndroidDir
 try {
+    # A UTF-8 BOM before sdk.dir can hide the first property from Gradle.
+    if (-not $env:ANDROID_HOME -and (Test-Path .\local.properties)) {
+        $sdkLine = Get-Content -Encoding UTF8 .\local.properties | Where-Object { $_ -match '^sdk\.dir=' } | Select-Object -First 1
+        if ($sdkLine) {
+            $sdk = $sdkLine.Substring(8).Replace('\:',':').Replace('\\','\')
+            if (Test-Path -LiteralPath $sdk -PathType Container) { $env:ANDROID_HOME = $sdk }
+        }
+    }
     if (Test-Path ".\gradlew.bat") {
         .\gradlew.bat :app:assembleRelease
     } else {

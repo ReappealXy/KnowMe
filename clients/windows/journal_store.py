@@ -40,7 +40,8 @@ def inspect_file(folder, day, remote=None):
     remote = remote or {}
     with LOCK:
         exists = path.is_file()
-        text = path.read_text(encoding="utf-8") if exists else remote.get("markdown", "")
+        # Mobile notes have a separate editor and revision. Only the summary is shared.
+        text = path.read_text(encoding="utf-8") if exists else ""
     header, notes, auto = split(text, day)
     # Auto-only changes do not conflict with drafts.
     revision = hashlib.sha256((header + "\n" + notes).encode("utf-8")).hexdigest() if exists else "missing"
@@ -80,6 +81,6 @@ def refresh(folder, day, data):
                 text = (first + "\n\n" + block + "\n\n" + rest if first.startswith("# ")
                         else text.rstrip("\n") + "\n\n" + block + "\n")
         else:
-            text = data.get("markdown") or f"# {day} 个人记忆日志\n\n{block}\n"
+            text = f"# {day} 个人记忆日志\n\n{block}\n"
         atomic_text(path, text)
         return path

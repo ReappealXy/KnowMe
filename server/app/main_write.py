@@ -7,15 +7,33 @@ from typing import Deque, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .config import Settings
 from .db import BatchConflictError, KnowMeDB
+from .mobile import register_public_mobile
 from .schemas import IngestBatchRequest, get_tz
 from .track import track_geojson
 
 MAX_BODY_BYTES = 512 * 1024  # 512 KiB
 AUTH_FAIL_WINDOW_S = 60.0
 AUTH_FAIL_LIMIT = 15
+
+
+class MobileReadCompression:
+    """Keep timeline downloads small on mobile connections without changing ingest responses."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.compressed = GZipMiddleware(app, minimum_size=2048, compresslevel=4)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (scope["type"] == "http" and scope["method"] == "GET"
+                and scope["path"].startswith("/api/v1/mobile/")):
+            await self.compressed(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
 
 
 def _extract_token(request: Request) -> str:
@@ -28,7 +46,7 @@ def _extract_token(request: Request) -> str:
 def create_write_app(
     settings: Optional[Settings] = None, db: Optional[KnowMeDB] = None
 ) -> FastAPI:
-    """Public ingest plus a separately authorized 7-day mobile map view."""
+    """Public ingest, legacy seven-day map and independently authorized Android routes."""
     cfg = settings or Settings.from_env()
     store = db or KnowMeDB(cfg.db_path, report_tz=cfg.report_tz)
     auth_failures: Dict[str, Deque[float]] = defaultdict(deque)
@@ -40,6 +58,8 @@ def create_write_app(
         openapi_url=None,
         redirect_slashes=False,
     )
+    app.add_middleware(MobileReadCompression)
+    register_public_mobile(app, cfg, store)
 
     @app.get("/ingest/ping")
     async def ping() -> Dict[str, object]:

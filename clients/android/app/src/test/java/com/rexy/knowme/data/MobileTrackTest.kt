@@ -35,16 +35,20 @@ class MobileTrackTest {
 
     @Test fun changingUploadConfigurationCannotRedirectOrRevokeExistingGrant() {
         val context = RuntimeEnvironment.getApplication()
-        Prefs.setServerUrl(context,origin)
-        Prefs.setWriteToken(context,"example-write")
+        assertTrue(Prefs.saveConnection(context,origin,"example-write"))
         assertEquals("",Prefs.routeToken(context))
         Prefs.saveRoute(context,origin,token)
-        Prefs.setServerUrl(context,"https://other.invalid")
+        assertTrue(Prefs.saveConnection(context,"$origin/",""))
+        assertEquals("example-write",Prefs.getWriteToken(context))
+        assertFalse(Prefs.saveConnection(context,"https://other.invalid",""))
+        assertFalse(Prefs.saveConnection(context,"https://other.invalid",token))
+        assertEquals(origin,Prefs.getServerUrl(context))
+        assertTrue(Prefs.saveConnection(context,"https://other.invalid","different-write"))
         assertEquals(token,Prefs.routeToken(context))
         assertEquals(origin,Prefs.routeUrl(context))
         Prefs.forgetRoute(context)
         assertEquals("",Prefs.routeToken(context))
-        assertEquals("example-write",Prefs.getWriteToken(context))
+        assertEquals("different-write",Prefs.getWriteToken(context))
     }
 
     private fun decode(code: Int, body: String): MobileTrack.Result {

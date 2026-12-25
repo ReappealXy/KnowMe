@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -21,6 +22,9 @@ from .schemas import (
     ms_to_local_date,
     split_interval_by_local_days,
 )
+
+
+IGNORED_PHONE_PACKAGES = frozenset({"com.xiaomi.subscreencenter", "com.android.systemui", "com.miui.home"})
 
 
 class BatchConflictError(Exception):
@@ -213,6 +217,7 @@ CREATE TABLE IF NOT EXISTS usage_sessions (
     UNIQUE(source_id, app_id, start_ms, end_ms)
 );
 CREATE INDEX IF NOT EXISTS idx_usage_date ON usage_sessions(local_date, device_kind, start_ms);
+CREATE INDEX IF NOT EXISTS idx_usage_latest ON usage_sessions(device_kind, end_ms);
 
 -- Persistent privacy tombstones prevent a delayed/offline PC upload from
 -- restoring data the user already erased.
@@ -269,6 +274,7 @@ CREATE TABLE IF NOT EXISTS health_timeseries (
     source_sid      TEXT NOT NULL DEFAULT 'primary',
     PRIMARY KEY (metric, ts_ms, source_sid)
 );
+CREATE INDEX IF NOT EXISTS idx_health_timestamp ON health_timeseries(ts_ms);
 
 CREATE TABLE IF NOT EXISTS life_events (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,6 +294,12 @@ CREATE INDEX IF NOT EXISTS idx_life_ts ON life_events(ts_ms);
 -- The plaintext bearer token is never persisted.
 CREATE TABLE IF NOT EXISTS mobile_route_tokens (
     token_id        INTEGER PRIMARY KEY CHECK (token_id = 1),
+    token_sha256    TEXT NOT NULL,
+    created_ms      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mobile_access_tokens (
+    scope           TEXT PRIMARY KEY CHECK(scope IN ('life','health')),
     token_sha256    TEXT NOT NULL,
     created_ms      INTEGER NOT NULL
 );
@@ -325,7 +337,7 @@ class KnowMeDB:
                 conn.close()
 
     def rotate_mobile_route_token(self) -> str:
-        """Atomically rotate the sole public mobile read token."""
+        """Rotate the seven-day route token independently of other mobile grants."""
         token = "km_route_" + secrets.token_urlsafe(32)
         with self._write_lock:
             conn = self.connect(full_sync=True)
@@ -362,6 +374,37 @@ class KnowMeDB:
         finally:
             conn.close()
         return bool(row and hmac.compare_digest(str(row["token_sha256"]), candidate))
+
+    def rotate_mobile_access(self, scope: str) -> str:
+        token = f"km_{scope}_" + secrets.token_urlsafe(32)
+        with self._write_lock, closing(self.connect(full_sync=True)) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO mobile_access_tokens VALUES(?,?,?)",
+                (scope, _sha256_hex(token), int(time.time() * 1000)),
+            )
+        return token
+
+    def revoke_mobile_access(self, scope: str) -> bool:
+        with self._write_lock, closing(self.connect(full_sync=True)) as conn:
+            return conn.execute("DELETE FROM mobile_access_tokens WHERE scope=?", (scope,)).rowcount > 0
+
+    def mobile_access_scope(self, token: str) -> Optional[str]:
+        scope = next((s for s in ("health", "life") if token.startswith(f"km_{s}_")), None)
+        if scope is None or len(token) != len(f"km_{scope}_") + 43:
+            return None
+        with closing(self.connect()) as conn:
+            row = conn.execute(
+                "SELECT token_sha256 FROM mobile_access_tokens WHERE scope=?", (scope,)
+            ).fetchone()
+        return scope if row and hmac.compare_digest(row[0], _sha256_hex(token)) else None
+
+    def save_health_sync_result(self, error: Optional[str]) -> None:
+        """Share only the sanitized outcome with the separate mobile service."""
+        with self._write_lock, closing(self.connect()) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_cursors VALUES('mihealth_result',?,?)",
+                (error or "", int(time.time() * 1000)),
+            )
 
     def get_published_track(self, local_date: str) -> List[Dict[str, Any]]:
         """Read only the last committed map segments. The private worker computes updates."""
@@ -1127,31 +1170,31 @@ class KnowMeDB:
             finally:
                 conn.close()
 
-    def add_place_label(self, item: PlaceLabelCreate) -> int:
+    def add_place_label(self, item: PlaceLabelCreate, *, replace_id: Optional[int] = None) -> int:
         now_ms = int(time.time() * 1000)
         gcj_lon, gcj_lat = ensure_gcj02(item.lon, item.lat, item.coord_sys)
         with self._write_lock:
             conn = self.connect()
             try:
                 conn.execute("BEGIN IMMEDIATE;")
-                cur = conn.execute(
-                    """INSERT INTO place_labels(
-                        label, category, lat, lon, coord_sys, gcj_lat, gcj_lon, radius_m, address, created_ms
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        item.label,
-                        item.category,
-                        item.lat,
-                        item.lon,
-                        item.coord_sys,
-                        gcj_lat,
-                        gcj_lon,
-                        item.radius_m,
-                        item.address,
-                        now_ms,
-                    ),
-                )
-                place_id = int(cur.lastrowid)
+                if replace_id is None:
+                    cur = conn.execute(
+                        """INSERT INTO place_labels(
+                            label, category, lat, lon, coord_sys, gcj_lat, gcj_lon, radius_m, address, created_ms
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (item.label, item.category, item.lat, item.lon, item.coord_sys,
+                         gcj_lat, gcj_lon, item.radius_m, item.address, now_ms),
+                    )
+                    place_id = int(cur.lastrowid)
+                else:
+                    cur = conn.execute(
+                        """UPDATE place_labels SET label=?,lat=?,lon=?,coord_sys=?,gcj_lat=?,gcj_lon=?,radius_m=?
+                           WHERE id=?""",
+                        (item.label, item.lat, item.lon, item.coord_sys, gcj_lat, gcj_lon, item.radius_m, replace_id),
+                    )
+                    if not cur.rowcount:
+                        raise KeyError(replace_id)
+                    place_id = replace_id
                 # Mark all existing days dirty so stays get re-labeled immediately
                 conn.execute(
                     "UPDATE day_state SET input_rev = input_rev + 1, updated_ms = ?",
@@ -1303,10 +1346,16 @@ class KnowMeDB:
                 row["local_date"]
                 for row in conn.execute("SELECT DISTINCT local_date FROM sleep_records")
             }
-            dates.update(
-                ms_to_local_date(row["ts_ms"], self.report_tz)
-                for row in conn.execute("SELECT DISTINCT ts_ms FROM health_timeseries")
-            )
+            # Jump to the next local midnight in the timestamp index. Converting
+            # every minute-level sample on each calendar open gets expensive.
+            first = conn.execute("SELECT MIN(ts_ms) FROM health_timeseries").fetchone()[0]
+            while first is not None:
+                local_date = ms_to_local_date(first, self.report_tz)
+                dates.add(local_date)
+                _, midnight = local_day_bounds_ms(local_date, self.report_tz)
+                first = conn.execute(
+                    "SELECT MIN(ts_ms) FROM health_timeseries WHERE ts_ms>=?", (midnight,)
+                ).fetchone()[0]
             dates.update(
                 ms_to_local_date(row["start_ms"], self.report_tz)
                 for row in conn.execute(
@@ -1317,15 +1366,18 @@ class KnowMeDB:
         finally:
             conn.close()
 
-    def get_day_view(self, local_date: str) -> Dict[str, Any]:
+    def get_day_view(self, local_date: str, *, compact: bool = False) -> Dict[str, Any]:
         day_start, day_end = local_day_bounds_ms(local_date, self.report_tz)
         conn = self.connect()
         try:
             st = conn.execute(
                 "SELECT * FROM day_state WHERE local_date=?", (local_date,)
             ).fetchone()
+            # Mobile day views and trends do not need full maps or POI candidates.
+            columns = ("seg_type,start_ms,end_ms,duration_s,place_name,mode_guess,distance_m,gap_reason"
+                       if compact else "*")
             segs_raw = conn.execute(
-                "SELECT * FROM spatial_segments WHERE local_date=? ORDER BY start_ms ASC",
+                f"SELECT {columns} FROM spatial_segments WHERE local_date=? ORDER BY start_ms ASC",
                 (local_date,),
             ).fetchall()
             segments = []
@@ -1337,7 +1389,7 @@ class KnowMeDB:
                 for jf in ("candidates_json", "raw_path_json", "matched_path_json"):
                     if d.get(jf):
                         d[jf[:-5]] = json.loads(d[jf])
-                    del d[jf]
+                    d.pop(jf, None)
                 if d["seg_type"] in ("stay", "brief_stop"):
                     stay_count += 1
                 elif d["seg_type"] == "trip" and d.get("distance_m"):
@@ -1356,10 +1408,9 @@ class KnowMeDB:
             pc_app_ivs: Dict[str, List[Tuple[int, int]]] = {}
             phone_app_names: Dict[str, str] = {}
             pc_app_names: Dict[str, str] = {}
-            ignored_phone_pkgs = {"com.xiaomi.subscreencenter", "com.android.systemui", "com.miui.home"}
             for u in usage_rows:
                 aid = u["app_id"]
-                if u["device_kind"] == "phone" and aid in ignored_phone_pkgs:
+                if u["device_kind"] == "phone" and aid in IGNORED_PHONE_PACKAGES:
                     continue
                 iv = (int(u["start_ms"]), int(u["end_ms"]))
                 if u["device_kind"] == "phone":
@@ -1385,7 +1436,9 @@ class KnowMeDB:
             combined_union_ms = compute_intervals_union_ms(phone_intervals + pc_intervals)
 
             workout_rows = conn.execute(
-                "SELECT * FROM workouts WHERE start_ms < ? AND end_ms > ? ORDER BY start_ms ASC",
+                ("SELECT sport_type,sport_name,start_ms,end_ms,duration_s,distance_m,calories_kcal,"
+                 "steps,avg_hr,max_hr,avg_pace_s " if compact else "SELECT * ") +
+                "FROM workouts WHERE start_ms < ? AND end_ms > ? ORDER BY start_ms ASC",
                 (day_end, day_start),
             ).fetchall()
             sleep_rows = conn.execute(
@@ -1414,6 +1467,7 @@ class KnowMeDB:
             spo2s: List[float] = []
             hr_series: List[List[Any]] = []
             stress_series: List[List[Any]] = []
+            spo2_series: List[List[Any]] = []
             for hr in ht_rows:
                 m = hr["metric"]
                 v = float(hr["val"])
@@ -1440,6 +1494,7 @@ class KnowMeDB:
                     stress_series.append([t, int(round(v))])
                 elif m == "spo2" and v > 50:
                     spo2s.append(v)
+                    spo2_series.append([t, round(v, 1)])
 
             latest_w = conn.execute(
                 "SELECT val FROM health_timeseries WHERE metric='weight_kg' AND ts_ms < ? ORDER BY ts_ms DESC LIMIT 1",
@@ -1476,6 +1531,7 @@ class KnowMeDB:
                 "vitality_7d": vitality_val,
                 "hr_series": hr_series[:: max(1, len(hr_series) // 120)] if hr_series else [],
                 "stress_series": stress_series[:: max(1, len(stress_series) // 120)] if stress_series else [],
+                "spo2_series": spo2_series[:: max(1, len(spo2_series) // 120)],
             }
 
             phone_timeline = [
@@ -1489,7 +1545,7 @@ class KnowMeDB:
                     "duration_ms": int(u["duration_ms"]),
                 }
                 for u in usage_rows
-                if u["device_kind"] == "phone" and u["app_id"] not in ignored_phone_pkgs
+                if u["device_kind"] == "phone" and u["app_id"] not in IGNORED_PHONE_PACKAGES
             ]
             pc_timeline = [
                 {

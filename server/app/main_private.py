@@ -18,10 +18,11 @@ from .amap_client import AmapClient
 from .config import Settings
 from .coords import gcj02_to_wgs84
 from .db import KnowMeDB
-from .journal import merge_journal_markdown, render_knowme_auto_block, write_journal_file_safely
+from .journal import write_journal_file_safely
 from .legacy_import import sync_legacy_lifelog_once
 from .llm_client import LLMClient
 from .mihealth_bridge import MiHealthBrowserAuth, MiHealthSync
+from .mobile import journal_response, register_private_mobile
 from .schemas import PlaceLabelCreate, StayOverrideCreate
 from .spatial import compute_day_spatial_segments
 from .track import track_geojson
@@ -52,6 +53,7 @@ class BrowserTypeReq(BaseModel):
 
 class JournalSaveReq(BaseModel):
     handwritten: str = ""
+    expected_revision: Optional[str] = None
 
 
 class PcUsageEraseReq(BaseModel):
@@ -113,6 +115,8 @@ def create_private_app(
         token = auth[7:] if auth.lower().startswith("bearer ") else request.headers.get("X-Token", "")
         if request.query_params or not cfg.private_token or not cfg.verify_private_token(token.strip()):
             raise HTTPException(401, "Private token header required", headers={"Cache-Control": "no-store"})
+
+    register_private_mobile(app, cfg, store, require_mobile_admin, require_private_auth)
 
     @app.post("/api/v1/mobile/route-token", dependencies=[Depends(require_mobile_admin)])
     def create_mobile_route_token() -> Dict[str, Any]:
@@ -337,43 +341,21 @@ def create_private_app(
         fmt: Literal["json", "md"] = Query(default="json"),
     ) -> Response:
         day_data = get_day(local_date)
-        saved_path = write_journal_file_safely(
-            cfg.data_dir / "journals", local_date, day_data, tz_name=cfg.report_tz
-        )
-        md_text = saved_path.read_text(encoding="utf-8")
+        entry = journal_response(cfg, day_data, refresh=True)
         if fmt == "md":
             return PlainTextResponse(
-                md_text,
+                entry["markdown"],
                 media_type="text/markdown; charset=utf-8",
                 headers={"Content-Disposition": f'attachment; filename="{local_date}.md"'},
             )
         return Response(
-            content=json.dumps(
-                {
-                    "ok": True,
-                    "date": local_date,
-                    "auto_block": render_knowme_auto_block(day_data, tz_name=cfg.report_tz),
-                    "markdown": md_text,
-                },
-                ensure_ascii=False,
-            ),
+            content=json.dumps(entry, ensure_ascii=False),
             media_type="application/json",
         )
 
     @app.post("/api/v1/journal/{local_date}", dependencies=[Depends(require_private_auth)])
     def save_day_journal(local_date: str, body: JournalSaveReq) -> Dict[str, Any]:
-        day_data = get_day(local_date)
-        auto_block = render_knowme_auto_block(day_data, tz_name=cfg.report_tz)
-        jdir = cfg.data_dir / "journals"
-        jdir.mkdir(parents=True, exist_ok=True)
-        target = jdir / f"{local_date}.md"
-        notes = (body.handwritten or "").strip()
-        parts = [f"# {local_date} 个人记忆档案", auto_block]
-        if notes:
-            parts.append(notes)
-        full_md = "\n\n".join(parts) + "\n"
-        target.write_text(full_md, encoding="utf-8")
-        return {"ok": True, "date": local_date, "markdown": full_md, "auto_block": auto_block}
+        return journal_response(cfg, get_day(local_date), **body.model_dump())
 
     # ---- LLM Dynamic Settings Endpoints ----
     @app.get("/api/v1/llm/config", dependencies=[Depends(require_private_auth)])

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { spanText, type Point, type Stay } from "./day";
 import { fit, locate, pan, screen, zoomAt, type View, type Feature } from "./mapGeometry";
@@ -40,20 +40,35 @@ function routeLayer(features:Feature[], view:View) {
   return <>{paths}{markers}</>;
 }
 
-export function MapCanvas({features,ts,seek,selected}: {
-  features:Feature[];ts:number;seek:(t:number)=>void;selected?:Stay;
-}) {
-  const [view,setView] = useState<View>(() => fit(features));
+type CanvasProps = {
+  features:Feature[];ts:number;seek:(t:number)=>void;selected?:Stay;active:boolean;
+};
+
+// Retain the last camera while waiting, including across days without any points.
+// A new date fits its first valid route. Switching route modes preserves manual zoom.
+export function MapCanvas({date,...props}: CanvasProps & {date:string}) {
+  const [initial, setInitial] = useState<{date:string; view:View}>();
+  if (props.features.length && initial?.date !== date) {
+    setInitial({date,view:fit(props.features)});
+  }
+  return initial ? <Canvas {...props} initialView={initial.view}/> : null;
+}
+
+function Canvas({features,ts,seek,selected,initialView,active}: CanvasProps & {initialView:View}) {
+  const [view,setView] = useState<View>(initialView);
+  useLayoutEffect(() => setView(initialView), [initialView]);
   const [enabled,setEnabled] = useState(remembered);
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag>();
+  const focused = useRef<Stay>();
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || !features.length || !active || focused.current === selected) return;
+    focused.current = selected;
     const center:Point | undefined = selected.center_lon != null && selected.center_lat != null ?
       [selected.center_lon,selected.center_lat] : locate(features,selected.start_ms);
     if (center && selected.seg_type !== "gap") setView({center,zoom:17});
     svg.current?.scrollIntoView?.({block:"center"});
-  },[selected,features]);
+  },[selected,features,active]);
   useEffect(() => {
     const node = svg.current!;
     const wheel = (e:WheelEvent) => {
@@ -84,7 +99,7 @@ export function MapCanvas({features,ts,seek,selected}: {
         {enabled ? "关闭高德底图" : "启用高德底图"}</button>
     </div>
     <div className="km-map-box">
-      {enabled && <MapLayer view={view}/>}
+      {enabled && <MapLayer view={view} active={active && features.length > 0}/>}
       <svg ref={svg} className="km-map" viewBox="0 0 960 480" aria-label="足迹路线图" role="img"
         onPointerDown={e => {
           if (e.button !== 0 || drag.current) return;

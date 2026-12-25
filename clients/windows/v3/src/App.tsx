@@ -898,7 +898,8 @@ export default function App() {
               </div>
             </header>
 
-            {isLifePage(activePage) ? (
+            <LifePage page="map" date={headerDate} active={activePage === "map"} />
+            {activePage === "map" ? null : isLifePage(activePage) ? (
               <LifePage page={activePage} date={headerDate} durationFormat={durationFormat} onNavigate={goToPage} />
             ) : activePage === "settings" ? (
               <SettingsPage

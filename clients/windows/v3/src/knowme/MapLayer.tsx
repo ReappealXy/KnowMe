@@ -14,12 +14,14 @@ export function remember(enabled: boolean) {
   } catch { /* Storage may be disabled. The switch still works for this view. */ }
 }
 
-function StaticLayer({ view }: {view: View}) {
+function StaticLayer({ view, active }: {view: View; active:boolean}) {
   const [image,setImage] = useState<{data:string; view:View}>();
   const [error,setError] = useState(false);
   useEffect(() => {
     let live = true;
     const zoom = Math.min(17,view.zoom);
+    if (!active || (image && image.view.zoom === zoom && image.view.center[0] === view.center[0] &&
+        image.view.center[1] === view.center[1])) return;
     const timer = window.setTimeout(async () => {
       try {
         const data = await request<{image:string}>("/api/remote/map/background?lon=" + view.center[0].toFixed(6) +
@@ -37,7 +39,7 @@ function StaticLayer({ view }: {view: View}) {
       }
     },180);
     return () => { live=false; window.clearTimeout(timer); };
-  },[view]);
+  },[view,active,image]);
 
   // Leave the last decoded image in geographic alignment until its replacement is ready.
   const [x,y] = image ? screen(view,image.view.center) : [0,0];
@@ -51,7 +53,7 @@ function StaticLayer({ view }: {view: View}) {
   </>;
 }
 
-export function MapLayer({view}: {view: View}) {
+export function MapLayer({view,active}: {view: View; active:boolean}) {
   const [url,setUrl] = useState<URL>();
   const [state,setState] = useState<"loading"|"ready"|"fallback">("loading");
   const frame = useRef<HTMLIFrameElement>(null);
@@ -80,10 +82,10 @@ export function MapLayer({view}: {view: View}) {
     };
   },[state === "fallback"]);
   useEffect(() => {
-    if (state !== "loading") return;
+    if (state !== "loading" || !active) return;
     const timer = window.setTimeout(() => setState("fallback"),12000);
     return () => window.clearTimeout(timer);
-  },[state]);
+  },[state,active]);
   useEffect(() => {
     if (!url || state === "fallback") return;
     const receive = (event:MessageEvent) => {
@@ -105,14 +107,16 @@ export function MapLayer({view}: {view: View}) {
     const node = frame.current;
     const parent = node?.parentElement;
     if (!node || !parent) return;
-    const resize = () => { node.style.transform = "scale(" + parent.clientWidth/960 + ")"; };
+    const resize = () => {
+      if (parent.clientWidth > 0) node.style.transform = "scale(" + parent.clientWidth/960 + ")";
+    };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(parent);
     return () => observer.disconnect();
   },[url,state]);
 
-  if (state === "fallback") return <StaticLayer view={view}/>;
+  if (state === "fallback") return <StaticLayer view={view} active={active}/>;
   return <>
     {url && <iframe ref={frame} className="km-vector" src={url.href} tabIndex={-1}
       title="高德地图底图" sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"

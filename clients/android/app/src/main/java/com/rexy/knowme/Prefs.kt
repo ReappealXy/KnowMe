@@ -1,6 +1,7 @@
 package com.rexy.knowme
 
 import com.rexy.knowme.collector.UsageEventsTracker
+import com.rexy.knowme.data.MobileTrack
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -11,24 +12,36 @@ object Prefs {
     private fun sp(ctx: Context): SharedPreferences =
         ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    var serverUrl: String = ""
-        private set
-
     fun getServerUrl(ctx: Context): String {
         val saved = sp(ctx).getString("server_url", null)
         return (if (!saved.isNullOrBlank()) saved else BuildConfig.DEFAULT_SERVER_URL).trim().trimEnd('/')
-    }
-
-    fun setServerUrl(ctx: Context, url: String) {
-        sp(ctx).edit().putString("server_url", url.trim().trimEnd('/')).apply()
     }
 
     fun getWriteToken(ctx: Context): String {
         return sp(ctx).getString("write_token", "").orEmpty().trim()
     }
 
-    fun setWriteToken(ctx: Context, token: String) {
-        sp(ctx).edit().putString("write_token", token.trim()).apply()
+    internal class Upload(val origin: String, val token: String)
+
+    internal fun validUpload(token: String): Boolean =
+        token.isNotEmpty() && token.all { it in '!'..'~' } &&
+            !token.startsWith("km_route_") && !token.startsWith("km_health_") && !token.startsWith("km_life_")
+
+    // Read the two pre-1.6 keys together, even while the background uploader is running.
+    internal fun upload(ctx: Context): Upload? {
+        val snapshot = sp(ctx).all
+        val url = snapshot["server_url"] as? String ?: return null
+        val address = MobileTrack.origin(url) ?: return null
+        val token = snapshot["write_token"] as? String ?: return null
+        return if (validUpload(token)) Upload(address, token) else null
+    }
+
+    internal fun saveConnection(ctx: Context, url: String, input: String): Boolean {
+        val address = MobileTrack.origin(url) ?: return false
+        val token = input.trim().ifEmpty { upload(ctx)?.takeIf { it.origin == address }?.token.orEmpty() }
+        if (!validUpload(token)) return false
+        sp(ctx).edit().putString("server_url", address).putString("write_token", token).apply()
+        return true
     }
 
     // Bind a grant to its original server. Editing the uploader must never redirect it.
@@ -43,6 +56,15 @@ object Prefs {
 
     fun forgetRoute(ctx: Context) {
         sp(ctx).edit().remove("route_url").remove("route_token").apply()
+    }
+
+    // Mirror the collector setting so opening an offline view never waits on the upload database.
+    internal fun allowsOfflineRoutes(ctx: Context): Boolean = sp(ctx).getBoolean("offline_route_retention", false)
+
+    internal fun mirrorRouteRetention(ctx: Context, enabled: Boolean) {
+        if (allowsOfflineRoutes(ctx) != enabled) {
+            sp(ctx).edit().putBoolean("offline_route_retention",enabled).apply()
+        }
     }
 
     fun isTrackingEnabled(ctx: Context): Boolean =

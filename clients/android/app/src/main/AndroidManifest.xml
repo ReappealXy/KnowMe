@@ -23,6 +23,8 @@
 
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/offline_backup_rules"
+        android:fullBackupContent="false"
         android:icon="@drawable/ic_knowme"
         android:label="KnowMe 知我"
         android:roundIcon="@drawable/ic_knowme"

@@ -193,6 +193,31 @@ def test_companion_does_not_echo_tokens_and_routes_remote_day(sim, monkeypatch):
     assert sim.app.dispatch("/api/remote/day/" + DAY) == {"spatial_segments": []}
 
 
+def test_mobile_journal_routes_and_local_notes_are_separate(sim, monkeypatch, tmp_path):
+    sim.app.cfg.update(private_url="https://example.invalid", private_token="test", journal_dir=str(tmp_path))
+    sim.app.offline = False
+    block = api.journal_store.START + "\n摘要\n" + api.journal_store.END
+    remote = dict(auto_block=block, markdown="# 日期\n\n" + block + "\n\n手机手写区")
+    monkeypatch.setattr(gui, "fetch_journal", lambda *args: remote)
+    local = sim.call("journal?date=" + DAY)
+    assert local["handwritten"] == "" and local["auto_block"] == block
+    api.journal_store.refresh(tmp_path, DAY, remote)
+    assert sim.call("journal?date=" + DAY)["handwritten"] == ""
+
+    def answer(request, timeout):
+        assert request.full_url == "https://example.invalid/api/v1/mobile-journal/" + DAY
+        if request.get_method() == "GET":
+            return io.BytesIO(b'{"handwritten":"mobile","revision":"one"}')
+        assert json.loads(request.data) == {"handwritten": "change", "expected_revision": "one"}
+        raise urllib.error.HTTPError(request.full_url, 409, "Conflict", {}, None)
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *args: SimpleNamespace(open=answer))
+    path = "/api/remote/mobile-journal/" + DAY
+    assert sim.app.dispatch(path)["handwritten"] == "mobile"
+    assert sim.app.dispatch(path, {"handwritten": "change", "expected_revision": "one"})["conflict"]
+    assert not sim.app.dispatch(path + "/upload", {})["ok"]
+
+
 def test_anonymous_tab_reset_does_not_fall_back_to_raw_window_title(sim):
     sim.raw = ("chrome.exe", "Chrome", "private search - GitHub - Google Chrome", "")
     sim.app.update_browser_event(dict(browser="Google Chrome", tab_id=-1,

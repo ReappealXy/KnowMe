@@ -88,7 +88,7 @@ class CollectorService : Service() {
             }
         }
 
-        private fun ensureChannels(ctx: Context, nm: NotificationManager) {
+        internal fun ensureChannels(ctx: Context, nm: NotificationManager) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val ongoing = NotificationChannel(
                     CHANNEL_ID,

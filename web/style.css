@@ -211,6 +211,10 @@ button:hover { opacity: 0.9; }
   border-radius: 8px; padding: 8px 13px; text-decoration: none; font-size: 13px; font-weight: 600;
 }
 .route-grant { max-width: 620px; padding-top: 36px; }
+.route-grant select {
+  display: block; margin: 8px 0 12px; padding: 10px; width: 100%; border: 1px solid var(--border);
+  font-size: 15px; color: #0f172a; background: #f8fafc; border-radius: 8px;
+}
 .route-grant .help-text { font-size: 14px; line-height: 1.65; }
 .route-grant button:disabled { opacity: .55; cursor: wait; }
 .route-grant code {
